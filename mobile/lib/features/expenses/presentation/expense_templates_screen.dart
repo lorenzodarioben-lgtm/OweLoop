@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/router.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
 import '../../groups/state/groups_providers.dart';
 import '../data/expense_templates_repository.dart';
 import '../data/expense_schedules_repository.dart';
@@ -74,37 +75,32 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                         children: [
                           TextButton(
                             onPressed: () async {
-                              final account = ref
-                                  .read(authenticationControllerProvider)
-                                  .state
-                                  .user
-                                  ?.id;
+                              final auth = ref.read(
+                                authenticationControllerProvider,
+                              );
+                              final session = auth.authenticatedSession;
                               final config = await showScheduleConfiguration(
                                 context,
+                                auth: auth,
                               );
                               if (config == null ||
                                   !context.mounted ||
-                                  ref
-                                          .read(
-                                            authenticationControllerProvider,
-                                          )
-                                          .state
-                                          .user
-                                          ?.id !=
-                                      account) {
+                                  !auth.isCurrentSession(session)) {
                                 return;
                               }
                               try {
                                 await ref
                                     .read(expenseSchedulesRepositoryProvider)
                                     .create(template.id, config);
-                                if (context.mounted) {
+                                if (context.mounted &&
+                                    auth.isCurrentSession(session)) {
                                   context.push(
                                     AppRoutes.expenseSchedulesPath(groupId),
                                   );
                                 }
                               } catch (_) {
-                                if (context.mounted) {
+                                if (context.mounted &&
+                                    auth.isCurrentSession(session)) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                       content: Text(
@@ -127,37 +123,55 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                           if (template.canEdit)
                             TextButton(
                               onPressed: () async {
-                                final confirmed = await showDialog<bool>(
-                                  context: context,
-                                  builder: (dialogContext) => AlertDialog(
-                                    title: const Text('Delete template?'),
-                                    content: const Text(
-                                      'Only this saved configuration is deleted. Financial history is unchanged.',
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(dialogContext, false),
-                                        child: const Text('Cancel'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () =>
-                                            Navigator.pop(dialogContext, true),
-                                        child: const Text('Delete'),
-                                      ),
-                                    ],
-                                  ),
+                                final auth = ref.read(
+                                  authenticationControllerProvider,
                                 );
-                                if (confirmed != true) return;
+                                final session = auth.authenticatedSession;
+                                final confirmed =
+                                    await showAuthenticatedDialog<bool>(
+                                      context: context,
+                                      auth: auth,
+                                      builder: (dialogContext) => AlertDialog(
+                                        title: const Text('Delete template?'),
+                                        content: const Text(
+                                          'Only this saved configuration is deleted. Financial history is unchanged.',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () => Navigator.pop(
+                                              dialogContext,
+                                              false,
+                                            ),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () => Navigator.pop(
+                                              dialogContext,
+                                              true,
+                                            ),
+                                            child: const Text('Delete'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                if (confirmed != true ||
+                                    !context.mounted ||
+                                    !auth.isCurrentSession(session)) {
+                                  return;
+                                }
                                 try {
                                   await ref
                                       .read(expenseTemplatesRepositoryProvider)
                                       .delete(template);
-                                  ref.invalidate(
-                                    expenseTemplatesProvider(groupId),
-                                  );
+                                  if (context.mounted &&
+                                      auth.isCurrentSession(session)) {
+                                    ref.invalidate(
+                                      expenseTemplatesProvider(groupId),
+                                    );
+                                  }
                                 } catch (error) {
-                                  if (context.mounted) {
+                                  if (context.mounted &&
+                                      auth.isCurrentSession(session)) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(

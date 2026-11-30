@@ -1,8 +1,8 @@
 # OweLoop
 
-**New developer: open [START_HERE.md](START_HERE.md).** Use
-`codex/functional-completion` while [draft PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8)
-is unmerged; `master` does not yet contain the handover baseline.
+**New developer: open [START_HERE.md](START_HERE.md).** Use `master` once
+[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8) is merged. While
+it is open, use `codex/functional-completion` for the functional baseline.
 Claude Code reads [CLAUDE.md](CLAUDE.md), which imports the shared [agent rules](AGENTS.md).
 
 OweLoop is a mobile app for recording shared expenses clearly, without limits or opaque balances. It is being built for students, roommates, couples, and group travellers who need an understandable record of who paid, who owes, and why.

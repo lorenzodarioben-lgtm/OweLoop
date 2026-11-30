@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
 import '../../../core/operations/client_operation_id.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
 import '../../authentication/state/authentication_providers.dart';
 import '../data/expense_draft_store.dart';
 import '../../groups/domain/group_models.dart';
@@ -56,16 +57,21 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   String? _splitMessage;
   String? _operationId;
   ExpenseCategory? _category;
-  bool _templateBusy = false;
+  Object? _templateSavingSession;
 
   Future<void> _saveTemplate({required bool update}) async {
-    if (_templateBusy || !_hasInitializedMembers) return;
-    final account = ref.read(authenticationControllerProvider).state.user?.id;
-    if (account == null) return;
+    final auth = ref.read(authenticationControllerProvider);
+    final session = auth.authenticatedSession;
+    if (session == null ||
+        _templateSavingSession == session ||
+        !_hasInitializedMembers) {
+      return;
+    }
     var name = update ? widget.template!.name : '';
     final form = GlobalKey<FormState>();
-    final chosen = await showDialog<String>(
+    final chosen = await showAuthenticatedDialog<String>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
         title: Text(update ? 'Update group template' : 'Save group template'),
         content: Form(
@@ -96,12 +102,10 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         ],
       ),
     );
-    if (chosen == null ||
-        !mounted ||
-        ref.read(authenticationControllerProvider).state.user?.id != account) {
+    if (chosen == null || !mounted || !auth.isCurrentSession(session)) {
       return;
     }
-    setState(() => _templateBusy = true);
+    setState(() => _templateSavingSession = session);
     try {
       await ref
           .read(expenseTemplatesRepositoryProvider)
@@ -111,8 +115,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             fields: _formFields(),
             previous: update ? widget.template : null,
           );
-      ref.invalidate(expenseTemplatesProvider(widget.groupId));
-      if (mounted) {
+      if (mounted && auth.isCurrentSession(session)) {
+        ref.invalidate(expenseTemplatesProvider(widget.groupId));
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Template saved. No expense was posted.'),
@@ -120,13 +124,15 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         );
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && auth.isCurrentSession(session)) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(templateErrorMessage(error))));
       }
     } finally {
-      if (mounted) setState(() => _templateBusy = false);
+      if (mounted && _templateSavingSession == session) {
+        setState(() => _templateSavingSession = null);
+      }
     }
   }
 
@@ -604,7 +610,9 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             onSelected: _draftAction,
             enabled:
                 widget.occurrence == null &&
-                !_templateBusy &&
+                !ref
+                    .watch(authenticationControllerProvider)
+                    .isCurrentSession(_templateSavingSession) &&
                 !ref
                     .watch(expenseCreationControllerProvider)
                     .state

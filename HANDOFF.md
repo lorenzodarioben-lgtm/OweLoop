@@ -1,10 +1,22 @@
 # OweLoop engineering handoff
 
+## PR #8 stabilization — 2026-11-30
+
+Schedule create/edit dialogs could retain unsaved input across an account
+switch when the screen stayed mounted. Comparing account IDs also allowed an
+old dialog result through after a return to the original account. Schedule and
+template dialogs now close when their authenticated session ends. Late writes
+cannot navigate, refresh, or show feedback in the next session. Widget
+regressions cover direct and round-trip account switches and delayed writes.
+The existing Android workflow now also runs when these screens or their
+session guard change. Live exact-head CI and merge state are tracked in
+[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8).
+
 ## Sprint III completed checkpoint — 2026-10-28
 
 Started from clean/synchronized `8c3a1af06033f47c0e5f163e3870ec731956685b`
-on `codex/functional-completion`. Continue through draft, unmerged
-[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8). No merge,
+on `codex/functional-completion` while
+[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8) was still draft. No merge,
 deployment, release or hosted/production data operation occurred. Existing human
 Git identity is preserved. A tracked document cannot contain its own final SHA;
 resolve `git rev-parse HEAD`, `git rev-parse origin/codex/functional-completion`
@@ -322,7 +334,7 @@ transitive; no runtime package upgrade is implied.
    This assignment did not authorize deployment; do not reuse local credentials.
 4. Staff ownerless recovery/support, publish privacy/retention/consent notices,
    establish incident ownership and crash-reporting decision, then complete the
-   private-beta checklist before distribution. Keep PR #8 draft until reviewed.
+   private-beta checklist before distribution.
 5. Profile large-group Flutter UI/memory on actual devices; local SQL/HTTP
    measurements are complete, but exports/memberships/balances/personal JSON still
    materialize whole responses. Do not infer a supported size from local fixtures.
@@ -337,12 +349,5 @@ No placeholder is counted as a finished feature.
 
 ## Single next action
 
-After fetching and verifying the clean synchronized branch/PR checks, create
-`codex/test-recurrence-editor-session` from `origin/codex/functional-completion`.
-Add delayed create/edit-dialog A→B and A→B→A session regressions in
-`mobile/test/features/expenses/expense_schedules_test.dart` and template tests.
-Review `expense_schedules_screen.dart` / `expense_templates_screen.dart`; prove
-that a stale dialog never submits as the new session, restores private content
-or leaves busy state stuck. Refresh/skip sign-out tests already pass. Change
-production only for a reproduced defect; run formatting, analyze, full Flutter
-and relevant native CI. See the bounded [first task](docs/roadmap.md).
+Check the live state of PR #8. Once merged, start new work from `origin/master`.
+Follow the [roadmap](docs/roadmap.md) for remaining device and release validation.

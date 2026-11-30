@@ -22,10 +22,17 @@ class AuthenticationController extends ChangeNotifier {
   bool _hasStarted = false;
   bool _isDisposed = false;
   int _generation = 0;
+  Object? _authenticatedSession;
 
   bool _current(int generation) => !_isDisposed && generation == _generation;
 
   AuthenticationState get state => _state;
+  Object? get authenticatedSession => _authenticatedSession;
+
+  bool isCurrentSession(Object? session) =>
+      !_isDisposed &&
+      session != null &&
+      identical(session, _authenticatedSession);
 
   Future<void> initialize() async {
     if (_hasStarted) {
@@ -381,6 +388,13 @@ class AuthenticationController extends ChangeNotifier {
       return;
     }
 
+    if (state.status != AuthenticationStatus.authenticated ||
+        state.user == null) {
+      _authenticatedSession = null;
+    } else if (_authenticatedSession == null ||
+        _state.user?.id != state.user?.id) {
+      _authenticatedSession = Object();
+    }
     _state = state;
     notifyListeners();
   }

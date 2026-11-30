@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/router.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_controller.dart';
 import '../../authentication/state/authentication_providers.dart';
 import '../data/expense_schedules_repository.dart';
 import '../domain/expense_schedule.dart';
@@ -21,21 +23,23 @@ class _ExpenseSchedulesScreenState
   bool _loading = true, _busy = false;
   String? _error;
   int _generation = 0;
-  int _sessionGeneration = 0;
   @override
   void initState() {
     super.initState();
     Future.microtask(_load);
   }
 
-  bool _current(int generation, String? account) =>
+  bool _current(int generation, Object session) =>
       mounted &&
       generation == _generation &&
-      ref.read(authenticationControllerProvider).state.user?.id == account;
+      ref.read(authenticationControllerProvider).isCurrentSession(session);
   Future<void> _load({bool more = false}) async {
-    final account = ref.read(authenticationControllerProvider).state.user?.id;
+    if (!mounted) return;
+    final session = ref
+        .read(authenticationControllerProvider)
+        .authenticatedSession;
     final generation = ++_generation;
-    if (account == null) return;
+    if (session == null) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -49,7 +53,7 @@ class _ExpenseSchedulesScreenState
             beforeDate: more ? previous?.nextDate : null,
             beforeId: more ? previous?.nextId : null,
           );
-      if (!_current(generation, account)) return;
+      if (!_current(generation, session)) return;
       setState(
         () => _page = ExpenseSchedulePage(
           result.schedules,
@@ -62,14 +66,14 @@ class _ExpenseSchedulesScreenState
         ),
       );
     } catch (_) {
-      if (_current(generation, account)) {
+      if (_current(generation, session)) {
         setState(
           () => _error =
               'Schedules could not refresh. Displayed data may be stale. Check your connection and retry.',
         );
       }
     } finally {
-      if (_current(generation, account)) setState(() => _loading = false);
+      if (_current(generation, session)) setState(() => _loading = false);
     }
   }
 
@@ -77,25 +81,23 @@ class _ExpenseSchedulesScreenState
     Future<void> Function(ExpenseSchedulesRepository) action,
   ) async {
     if (_busy) return;
-    final account = ref.read(authenticationControllerProvider).state.user?.id;
+    final auth = ref.read(authenticationControllerProvider);
+    final session = auth.authenticatedSession;
+    if (session == null) return;
     final generation = _generation;
-    final session = _sessionGeneration;
     setState(() => _busy = true);
     try {
       await action(ref.read(expenseSchedulesRepositoryProvider));
-      if (_current(generation, account)) await _load();
+      if (_current(generation, session)) await _load();
     } catch (_) {
-      if (_current(generation, account)) {
+      if (_current(generation, session)) {
         setState(
           () => _error =
               'The schedule changed or could not be saved. Refresh before retrying. Calendar edits must start tomorrow or later. No expense is confirmed.',
         );
       }
     } finally {
-      if (mounted &&
-          session == _sessionGeneration &&
-          ref.read(authenticationControllerProvider).state.user?.id ==
-              account) {
+      if (mounted && auth.isCurrentSession(session)) {
         setState(() => _busy = false);
       }
     }
@@ -104,11 +106,12 @@ class _ExpenseSchedulesScreenState
   @override
   Widget build(BuildContext context) {
     ref.listen(
-      authenticationControllerProvider.select((value) => value.state.user?.id),
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
       (previous, next) {
         if (previous != next) {
           _generation++;
-          _sessionGeneration++;
           setState(() {
             _page = null;
             _error = null;
@@ -175,26 +178,19 @@ class _ExpenseSchedulesScreenState
                             onPressed: disabled
                                 ? null
                                 : () async {
-                                    final account = ref
-                                        .read(authenticationControllerProvider)
-                                        .state
-                                        .user
-                                        ?.id;
+                                    final auth = ref.read(
+                                      authenticationControllerProvider,
+                                    );
+                                    final session = auth.authenticatedSession;
                                     final config =
                                         await showScheduleConfiguration(
                                           context,
+                                          auth: auth,
                                           schedule: schedule,
                                         );
                                     if (!mounted ||
                                         config == null ||
-                                        ref
-                                                .read(
-                                                  authenticationControllerProvider,
-                                                )
-                                                .state
-                                                .user
-                                                ?.id !=
-                                            account) {
+                                        !auth.isCurrentSession(session)) {
                                       return;
                                     }
                                     await _act(
@@ -207,46 +203,44 @@ class _ExpenseSchedulesScreenState
                             onPressed: disabled
                                 ? null
                                 : () async {
-                                    final account = ref
-                                        .read(authenticationControllerProvider)
-                                        .state
-                                        .user
-                                        ?.id;
-                                    final confirmed = await showDialog<bool>(
-                                      context: context,
-                                      builder: (dialog) => AlertDialog(
-                                        title: const Text(
-                                          'Cancel this schedule?',
-                                        ),
-                                        content: const Text(
-                                          'Due history stays readable. Unposted proposals become unavailable.',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dialog, false),
-                                            child: const Text('Keep schedule'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dialog, true),
-                                            child: const Text(
-                                              'Cancel schedule',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                    final auth = ref.read(
+                                      authenticationControllerProvider,
                                     );
+                                    final session = auth.authenticatedSession;
+                                    final confirmed =
+                                        await showAuthenticatedDialog<bool>(
+                                          context: context,
+                                          auth: auth,
+                                          builder: (dialog) => AlertDialog(
+                                            title: const Text(
+                                              'Cancel this schedule?',
+                                            ),
+                                            content: const Text(
+                                              'Due history stays readable. Unposted proposals become unavailable.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () => Navigator.pop(
+                                                  dialog,
+                                                  false,
+                                                ),
+                                                child: const Text(
+                                                  'Keep schedule',
+                                                ),
+                                              ),
+                                              FilledButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dialog, true),
+                                                child: const Text(
+                                                  'Cancel schedule',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
                                     if (!mounted ||
                                         confirmed != true ||
-                                        ref
-                                                .read(
-                                                  authenticationControllerProvider,
-                                                )
-                                                .state
-                                                .user
-                                                ?.id !=
-                                            account) {
+                                        !auth.isCurrentSession(session)) {
                                       return;
                                     }
                                     await _act(
@@ -301,46 +295,42 @@ class _ExpenseSchedulesScreenState
                             onPressed: disabled
                                 ? null
                                 : () async {
-                                    final account = ref
-                                        .read(authenticationControllerProvider)
-                                        .state
-                                        .user
-                                        ?.id;
-                                    final confirmed = await showDialog<bool>(
-                                      context: context,
-                                      builder: (dialog) => AlertDialog(
-                                        title: const Text(
-                                          'Skip this occurrence?',
-                                        ),
-                                        content: const Text(
-                                          'No expense will be recorded. This skip is retained in schedule history.',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dialog, false),
-                                            child: const Text('Back'),
-                                          ),
-                                          FilledButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dialog, true),
-                                            child: const Text(
-                                              'Skip occurrence',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                    final auth = ref.read(
+                                      authenticationControllerProvider,
                                     );
+                                    final session = auth.authenticatedSession;
+                                    final confirmed =
+                                        await showAuthenticatedDialog<bool>(
+                                          context: context,
+                                          auth: auth,
+                                          builder: (dialog) => AlertDialog(
+                                            title: const Text(
+                                              'Skip this occurrence?',
+                                            ),
+                                            content: const Text(
+                                              'No expense will be recorded. This skip is retained in schedule history.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () => Navigator.pop(
+                                                  dialog,
+                                                  false,
+                                                ),
+                                                child: const Text('Back'),
+                                              ),
+                                              FilledButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dialog, true),
+                                                child: const Text(
+                                                  'Skip occurrence',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
                                     if (mounted &&
                                         confirmed == true &&
-                                        ref
-                                                .read(
-                                                  authenticationControllerProvider,
-                                                )
-                                                .state
-                                                .user
-                                                ?.id ==
-                                            account) {
+                                        auth.isCurrentSession(session)) {
                                       await _act(
                                         (repo) => repo.skip(occurrence.id),
                                       );
@@ -377,6 +367,7 @@ class _ExpenseSchedulesScreenState
 
 Future<Map<String, dynamic>?> showScheduleConfiguration(
   BuildContext context, {
+  required AuthenticationController auth,
   ExpenseSchedule? schedule,
 }) async {
   final form = GlobalKey<FormState>();
@@ -386,8 +377,9 @@ Future<Map<String, dynamic>?> showScheduleConfiguration(
   var timezone = schedule?.timezone ?? 'UTC';
   var cadence = schedule?.cadence ?? 'monthly';
   var enabled = schedule?.enabled ?? true;
-  return showDialog<Map<String, dynamic>>(
+  return showAuthenticatedDialog<Map<String, dynamic>>(
     context: context,
+    auth: auth,
     builder: (dialog) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
         title: Text(

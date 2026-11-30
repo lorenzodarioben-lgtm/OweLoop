@@ -8,18 +8,18 @@ check it with `git var GIT_AUTHOR_IDENT`. Never copy another contributor's ident
 
 ## Choose the correct base
 
-PR #8 is the unmerged functional baseline. Until it merges, **branch from and open
-PRs against `codex/functional-completion`**. Do not commit directly to `master` or
-the handover branch. After PR #8 merges, fetch and start new work from `origin/master`;
-retarget existing stacked PRs deliberately and resolve conflicts without discarding
-work. No force pushes, shared-history rewrites, AI authors or co-author trailers.
+Use `master` once PR #8 is merged. If PR #8 is still open, substitute
+`codex/functional-completion` for `master` in the commands below. Keep changes
+on a topic branch. Retarget existing stacked PRs deliberately and resolve
+conflicts without discarding work. No force pushes, shared-history rewrites,
+AI authors or co-author trailers.
 
 With collaborator write access, from a clean checkout:
 
 ```powershell
 git status --short
 git fetch origin
-git switch -c test/native-draft-restart origin/codex/functional-completion
+git switch -c test/native-draft-restart origin/master
 ```
 
 Without write access, use GitHub's **Fork** action first. In the checkout created
@@ -31,7 +31,7 @@ $githubLogin = Read-Host 'Your GitHub login'
 git remote rename origin upstream
 git remote add origin "https://github.com/$githubLogin/OweLoop.git"
 git fetch upstream
-git switch -c test/native-draft-restart upstream/codex/functional-completion
+git switch -c test/native-draft-restart upstream/master
 ```
 
 On macOS/Linux set `githubLogin` with `read -r githubLogin` and use the same Git
@@ -41,7 +41,7 @@ No collaborator permission or access token is created by these instructions.
 
 ## One focused change
 
-The recommended first task is [P1 draft restart coverage](docs/roadmap.md).
+See the [roadmap](docs/roadmap.md) for available tasks and validation work.
 Change only the files needed for the selected task. Existing issues or a concrete
 roadmap item define scope. Keep domain logic outside widgets; retain exact money,
 deterministic allocations, immutable audit history and guarded authorization.
@@ -82,11 +82,11 @@ git push -u origin test/native-draft-restart
 
 The commit example is a name for your completed work, not an instruction to make
 an empty or artificial commit. Use conventional messages and cohesive changes.
-Open a PR on GitHub from your pushed branch/fork into the source repository's
-`codex/functional-completion`. With authenticated optional GitHub CLI:
+Open a PR from your pushed branch or fork into the applicable baseline.
+With authenticated GitHub CLI, use:
 
 ```powershell
-gh pr create --repo lorenzodarioben-lgtm/OweLoop --base codex/functional-completion --web
+gh pr create --repo lorenzodarioben-lgtm/OweLoop --base master --web
 ```
 
 For fork PRs select your fork and branch in the browser comparison. Use the

@@ -6,13 +6,13 @@ record who paid and owes each expense, then record settlements made elsewhere.
 **OweLoop records money; it does not move it.** Flutter/Dart, Riverpod and GoRouter
 provide the app; Supabase Auth/PostgreSQL provide the backend.
 
-## Use the handover branch
+## Choose the development baseline
 
 [Repository](https://github.com/lorenzodarioben-lgtm/OweLoop) ·
-[draft PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8).
-The functional baseline is **`codex/functional-completion`**, still unmerged into
-`master`. Start here until PR #8 is reviewed/merged. Keep your own work on a new
-branch, with PR base `codex/functional-completion` while that remains unmerged.
+[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8).
+Use the default branch, `master`, once PR #8 is merged. While it is open,
+use `codex/functional-completion` as the baseline. Keep new work on its own
+branch and target the applicable baseline in your PR.
 
 ## Fastest safe start: PowerShell
 
@@ -23,7 +23,7 @@ API 35 emulator. No Android device is required for unit/backend tests. iOS needs
 macOS/Xcode. See [platform setup and troubleshooting](docs/development-setup.md).
 
 ```powershell
-git clone --branch codex/functional-completion --single-branch https://github.com/lorenzodarioben-lgtm/OweLoop.git
+git clone https://github.com/lorenzodarioben-lgtm/OweLoop.git
 cd OweLoop
 git status --short
 npm.cmd ci
@@ -35,6 +35,9 @@ flutter doctor -v
 flutter devices
 flutter run
 ```
+
+If PR #8 is still open, run `git switch --track origin/codex/functional-completion`
+immediately after cloning, before installing dependencies.
 
 `dev:start` creates a separate, per-checkout **local** backend in ignored
 `.local-dev/`, applies migrations on first start and leaves it running. Host API
@@ -98,7 +101,7 @@ Sprint III has 29 migrations, 205 passing ordinary Flutter tests (four live skip
 four separately passing live SDK tests, 483 pgTAP assertions, 58 financial API,
 nine deletion gateway, fourteen private Storage/gateway checks and thirteen Node
 tests. Android emulator UI/process-death recovery passed with the native disk
-fence; final exact-head CI evidence is in draft PR #8. Dates, revisions and the
+fence; exact-head CI evidence is in PR #8. Dates, revisions and the
 latest onboarding rehearsal are in
 [HANDOFF.md](HANDOFF.md); [historical reports](docs/SPRINT_II_REPORT.md) retain the
 original evidence. These results do not establish production readiness.
@@ -130,7 +133,7 @@ themselves. [Roadmap](docs/roadmap.md) separates local tasks from owner/hardware
 Read [AGENTS.md](AGENTS.md), then [CONTRIBUTING.md](CONTRIBUTING.md) for collaborator
 and fork paths, identity, tests, commits and PR commands. The native unsent draft
 restart task passed in Sprint III. Pick the current independent P1 task from
-[the roadmap](docs/roadmap.md) and branch from the handover branch before editing.
+[the roadmap](docs/roadmap.md) and branch from the applicable baseline before editing.
 
 Install/sign in to Claude Code using its [official quickstart](https://code.claude.com/docs/en/quickstart).
 From the repository root run `claude`. Root [CLAUDE.md](CLAUDE.md) imports the shared

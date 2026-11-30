@@ -2,31 +2,44 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:oweloop/app/router.dart';
 import 'package:oweloop/app/app_bootstrap.dart';
+import 'package:oweloop/features/authentication/domain/app_profile.dart';
+import 'package:oweloop/features/authentication/domain/auth_models.dart';
 import 'package:oweloop/features/authentication/state/authentication_providers.dart';
 import 'package:oweloop/features/balances/state/balances_providers.dart';
 import 'package:oweloop/features/expenses/data/expense_schedules_repository.dart';
+import 'package:oweloop/features/expenses/data/expense_templates_repository.dart';
 import 'package:oweloop/features/expenses/domain/expense_schedule.dart';
+import 'package:oweloop/features/expenses/domain/expense_template.dart';
 import 'package:oweloop/features/expenses/state/expenses_providers.dart';
 import 'package:oweloop/features/expenses/presentation/expense_schedules_screen.dart';
+import 'package:oweloop/features/expenses/presentation/expense_templates_screen.dart';
 import 'package:oweloop/features/groups/state/groups_providers.dart';
 import 'package:oweloop/features/settlements/state/settlements_providers.dart';
 import '../../fakes/authentication_fakes.dart';
 import '../../fakes/balances_fakes.dart';
 import '../../fakes/expenses_fakes.dart';
+import '../../fakes/expense_templates_fakes.dart';
 import '../../fakes/groups_fakes.dart';
 import '../../fakes/settlements_fakes.dart';
 
 class ScheduleFake implements ExpenseSchedulesRepository {
   bool fail = false;
+  int creates = 0;
+  int updates = 0;
+  int loads = 0;
   int skips = 0;
   Completer<ExpenseSchedulePage>? delayed;
+  Completer<void>? delayedWrite;
   @override
   Future<ExpenseSchedulePage> load(
     String groupId, {
     String? beforeDate,
     String? beforeId,
   }) async {
+    loads++;
     if (fail) throw StateError('offline');
     if (delayed != null) return delayed!.future;
     return ExpenseSchedulePage(
@@ -69,13 +82,21 @@ class ScheduleFake implements ExpenseSchedulesRepository {
   Future<void> create(
     String templateId,
     Map<String, dynamic> configuration,
-  ) async {}
+  ) async {
+    creates++;
+    await delayedWrite?.future;
+  }
+
   @override
   Future<void> update(
     ExpenseSchedule schedule,
     Map<String, dynamic> configuration, {
     bool cancel = false,
-  }) async {}
+  }) async {
+    updates++;
+    await delayedWrite?.future;
+  }
+
   @override
   Future<void> skip(String occurrenceId) async {
     skips++;
@@ -253,6 +274,171 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(repo.skips, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  const other = AuthenticatedUser(
+    id: '22222222-2222-2222-2222-222222222222',
+    email: 'other@example.test',
+  );
+  final otherProfile = AppProfile(
+    id: other.id,
+    displayName: 'Other',
+    onboardingCompletedAt: DateTime.utc(2026),
+  );
+  final template = ExpenseTemplate(
+    id: 'template',
+    name: 'Private template',
+    fields: {'description': 'Shared rent'},
+    updatedAt: DateTime.utc(2026),
+    canEdit: true,
+  );
+
+  Future<({FakeAuthRepository auth, FakeProfileRepository profiles})>
+  openEditor(WidgetTester tester, ScheduleFake schedules, Widget screen) async {
+    final auth = FakeAuthRepository(restoredUser: testUser);
+    final profiles = FakeProfileRepository(
+      currentProfile: completedTestProfile,
+    );
+    final groups = FakeGroupsRepository(groups: const [testGroup])
+      ..groupsById[testGroup.id] = testGroup;
+    final templates = FakeExpenseTemplatesRepository()..templates = [template];
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => screen),
+        GoRoute(
+          path: AppRoutes.expenseSchedulesPath(testGroup.id),
+          builder: (_, _) => const Scaffold(body: Text('Schedule destination')),
+        ),
+      ],
+    );
+    addTearDown(auth.dispose);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(auth),
+          profileRepositoryProvider.overrideWithValue(profiles),
+          groupsRepositoryProvider.overrideWithValue(groups),
+          expenseSchedulesRepositoryProvider.overrideWithValue(schedules),
+          expenseTemplatesRepositoryProvider.overrideWithValue(templates),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return (auth: auth, profiles: profiles);
+  }
+
+  for (final create in [true, false]) {
+    for (final returnToOriginal in [false, true]) {
+      testWidgets('${create ? 'create' : 'edit'} dialog closes on '
+          '${returnToOriginal ? 'A to B to A' : 'A to B'}', (tester) async {
+        final schedules = ScheduleFake();
+        final session = await openEditor(
+          tester,
+          schedules,
+          create
+              ? ExpenseTemplatesScreen(groupId: testGroup.id)
+              : ExpenseSchedulesScreen(groupId: testGroup.id),
+        );
+        await tester.tap(
+          find.text(create ? 'Create schedule' : 'Edit / pause'),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Schedule name'),
+          'Private unsaved name',
+        );
+        session.profiles.currentProfile = otherProfile;
+        session.auth.emit(
+          const AuthSessionEvent(
+            type: AuthSessionEventType.signedIn,
+            user: other,
+          ),
+        );
+        if (returnToOriginal) {
+          session.auth.emit(
+            const AuthSessionEvent(
+              type: AuthSessionEventType.signedIn,
+              user: testUser,
+            ),
+          );
+          session.profiles.currentProfile = completedTestProfile;
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Private unsaved name'), findsNothing);
+        expect(schedules.creates, 0);
+        expect(schedules.updates, 0);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final create in [true, false]) {
+    testWidgets(
+      'late ${create ? 'create' : 'edit'} completion leaves the new session alone',
+      (tester) async {
+        final schedules = ScheduleFake()..delayedWrite = Completer<void>();
+        final session = await openEditor(
+          tester,
+          schedules,
+          create
+              ? ExpenseTemplatesScreen(groupId: testGroup.id)
+              : ExpenseSchedulesScreen(groupId: testGroup.id),
+        );
+        final open = find.widgetWithText(
+          TextButton,
+          create ? 'Create schedule' : 'Edit / pause',
+        );
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Schedule name'),
+          'Private unsaved name',
+        );
+        await tester.tap(find.text('Save schedule'));
+        await tester.pump();
+        expect(schedules.creates + schedules.updates, 1);
+
+        session.profiles.currentProfile = otherProfile;
+        session.auth.emit(
+          const AuthSessionEvent(
+            type: AuthSessionEventType.signedIn,
+            user: other,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final newSessionLoads = schedules.loads;
+        schedules.delayedWrite!.complete();
+        await tester.pumpAndSettle();
+        expect(schedules.loads, newSessionLoads);
+        expect(find.text('Schedule destination'), findsNothing);
+        expect(tester.widget<TextButton>(open).onPressed, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('template deletion confirmation closes on account change', (
+    tester,
+  ) async {
+    final session = await openEditor(
+      tester,
+      ScheduleFake(),
+      ExpenseTemplatesScreen(groupId: testGroup.id),
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete template?'), findsOneWidget);
+    session.profiles.currentProfile = otherProfile;
+    session.auth.emit(
+      const AuthSessionEvent(type: AuthSessionEventType.signedIn, user: other),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Delete template?'), findsNothing);
+    expect(find.text(template.name), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

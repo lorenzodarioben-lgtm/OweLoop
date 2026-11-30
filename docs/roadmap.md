@@ -6,17 +6,11 @@ categories/templates, private exports/sharing, inbox and device settings.
 See [functional inventory](FUNCTIONAL_COMPLETION_REPORT.md), [Sprint II evidence](SPRINT_II_REPORT.md)
 and [HANDOFF](../HANDOFF.md). Code availability is separate from release readiness.
 
-## P1 — First independent contribution: recurrence editor session races
+## Completed — recurrence editor session isolation
 
-Add delayed-repository widget tests for signing out or switching accounts while
-schedule create/edit dialogs are pending, including A→B→A session changes. Late
-refresh and skip-dialog sign-out regressions already pass; extend rather than
-duplicate them. Files:
-`mobile/test/features/expenses/expense_schedules_test.dart`,
-`mobile/lib/features/expenses/presentation/expense_schedules_screen.dart` and
-`expense_templates_screen.dart`. Assert no action authorized by A is submitted
-as B, no A content reappears and busy states recover. Change production only for
-a reproduced defect. Run formatting/analysis/full Flutter and native CI.
+Schedule create/edit dialogs now close on direct and round-trip account changes.
+Delayed writes cannot change the new session's view. See
+[HANDOFF](../HANDOFF.md) and the schedule widget regressions.
 
 ## Completed — native unsent draft restart coverage
 
