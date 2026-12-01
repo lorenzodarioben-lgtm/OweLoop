@@ -20,87 +20,21 @@ import 'package:oweloop/features/groups/state/groups_providers.dart';
 import 'package:oweloop/features/settlements/state/settlements_providers.dart';
 import '../../fakes/authentication_fakes.dart';
 import '../../fakes/balances_fakes.dart';
+import '../../fakes/expense_schedules_fakes.dart';
 import '../../fakes/expenses_fakes.dart';
 import '../../fakes/expense_templates_fakes.dart';
 import '../../fakes/groups_fakes.dart';
+import '../../fakes/session_fakes.dart';
 import '../../fakes/settlements_fakes.dart';
 
-class ScheduleFake implements ExpenseSchedulesRepository {
-  bool fail = false;
-  int creates = 0;
-  int updates = 0;
-  int loads = 0;
-  int skips = 0;
-  Completer<ExpenseSchedulePage>? delayed;
-  Completer<void>? delayedWrite;
-  @override
-  Future<ExpenseSchedulePage> load(
-    String groupId, {
-    String? beforeDate,
-    String? beforeId,
-  }) async {
-    loads++;
-    if (fail) throw StateError('offline');
-    if (delayed != null) return delayed!.future;
-    return ExpenseSchedulePage(
-      [
-        ExpenseSchedule.fromMap({
-          'id': 'schedule',
-          'name': 'Rent reminder',
-          'template_name': 'Pinned rent',
-          'cadence': 'monthly',
-          'anchor_date': '2026-01-31',
-          'timezone': 'Australia/Sydney',
-          'enabled': true,
-          'can_edit': true,
-          'revision': 1,
-          'next_due_date': '2026-11-30',
-        }),
-      ],
-      [
-        ExpenseOccurrence.fromMap({
-          'id': 'occurrence',
-          'name': 'Rent reminder',
-          'template_name': 'Pinned rent',
-          'due_date': '2026-10-24',
-          'state': 'pending',
-          'can_review': true,
-          'created_at': '2026-10-24T00:00:00Z',
-          'payload': {
-            'description': 'Reviewed rent',
-            'amount': '10.00',
-            'split_method': 'equal',
-            'single_payer': testOwnerMember.id,
-            'participant_ids': [testOwnerMember.id],
-          },
-        }),
-      ],
-    );
-  }
+const scheduleFailure =
+    'Schedule could not be saved. Check name, date, timezone and current permissions, then retry.';
 
-  @override
-  Future<void> create(
-    String templateId,
-    Map<String, dynamic> configuration,
-  ) async {
-    creates++;
-    await delayedWrite?.future;
-  }
-
-  @override
-  Future<void> update(
-    ExpenseSchedule schedule,
-    Map<String, dynamic> configuration, {
-    bool cancel = false,
-  }) async {
-    updates++;
-    await delayedWrite?.future;
-  }
-
-  @override
-  Future<void> skip(String occurrenceId) async {
-    skips++;
-  }
+Future<void> reopen(WidgetTester tester, String screen) async {
+  await tester.tap(find.text('Weekend trip'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip(screen));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -117,8 +51,11 @@ void main() {
   Future<void> open(
     WidgetTester tester,
     ScheduleFake schedules,
-    FakeExpensesRepository expenses,
-  ) async {
+    FakeExpensesRepository expenses, {
+    Session? session,
+    FakeExpenseTemplatesRepository? templates,
+    String screen = 'Recurring drafts',
+  }) async {
     final groups = FakeGroupsRepository(groups: const [testGroup])
       ..groupsById[testGroup.id] = testGroup
       ..membersByGroupId[testGroup.id] = const [
@@ -129,10 +66,11 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(
-            FakeAuthRepository(restoredUser: testUser),
+            session?.auth ?? FakeAuthRepository(restoredUser: testUser),
           ),
           profileRepositoryProvider.overrideWithValue(
-            FakeProfileRepository(currentProfile: completedTestProfile),
+            session?.profiles ??
+                FakeProfileRepository(currentProfile: completedTestProfile),
           ),
           groupsRepositoryProvider.overrideWithValue(groups),
           balancesRepositoryProvider.overrideWithValue(
@@ -143,15 +81,22 @@ void main() {
           ),
           expensesRepositoryProvider.overrideWithValue(expenses),
           expenseSchedulesRepositoryProvider.overrideWithValue(schedules),
+          if (templates != null)
+            expenseTemplatesRepositoryProvider.overrideWithValue(templates),
         ],
         child: const OweLoopBootstrap(),
       ),
     );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(OweLoopBootstrap)),
+      listen: false,
+    );
+    String? account() =>
+        container.read(authenticationControllerProvider).state.user?.id;
+    schedules.account = account;
+    templates?.account = account;
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Weekend trip'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Recurring drafts'));
-    await tester.pumpAndSettle();
+    await reopen(tester, screen);
   }
 
   testWidgets(
@@ -268,11 +213,8 @@ void main() {
     await tester.pumpAndSettle();
     await container.read(authenticationControllerProvider).signOut();
     await tester.pumpAndSettle();
-    final confirm = find.widgetWithText(FilledButton, 'Skip occurrence');
-    if (confirm.evaluate().isNotEmpty) {
-      await tester.tap(confirm);
-      await tester.pumpAndSettle();
-    }
+    // Routing to Sign in removes the dialog before any confirm is possible.
+    expect(find.text('Skip this occurrence?'), findsNothing);
     expect(repo.skips, 0);
     expect(tester.takeException(), isNull);
   });
@@ -440,5 +382,141 @@ void main() {
     expect(find.text('Delete template?'), findsNothing);
     expect(find.text(template.name), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  // Busy state recovers: the screen the new session sees accepts new intent.
+  Future<void> expectUsable(
+    WidgetTester tester,
+    String screen,
+    String opener,
+  ) async {
+    if (find.widgetWithText(AppBar, screen).evaluate().isEmpty) {
+      await reopen(tester, screen);
+    }
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    final button = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, opener),
+    );
+    expect(button.onPressed, isNotNull);
+  }
+
+  // Extends the sign-out late-refresh regression above to account changes.
+  for (final change in SessionChange.values.skip(1)) {
+    testWidgets(
+      'a delayed A schedule refresh never renders after ${change.name}',
+      (tester) async {
+        final session = Session(), schedules = ScheduleFake();
+        await open(
+          tester,
+          schedules,
+          FakeExpensesRepository(),
+          session: session,
+        );
+        final late = schedules.delayedOnce = Completer();
+        await tester.tap(find.byTooltip('Refresh recurring drafts'));
+        await tester.pump();
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+        await session.change(tester, change);
+        late.complete(
+          ExpenseSchedulePage([scheduleNamed('A private schedule')], const []),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('A private schedule'), findsNothing);
+        expect(find.text('Rent reminder'), findsWidgets);
+        await expectUsable(tester, 'Recurring drafts', 'Edit / pause');
+      },
+    );
+  }
+
+  // The repository call starts under A and the session changes before it
+  // returns: the request stays A's and its completion cannot wedge the screen.
+  // Template delete is covered in expense_template_session_test.dart.
+  final inFlight = [
+    ('skip', 'Recurring drafts', 'Skip occurrence', 'Skip occurrence'),
+    ('create', 'Expense templates', 'Create schedule', 'Save schedule'),
+  ];
+  for (final (action, screen, opener, confirm) in inFlight) {
+    for (final change in SessionChange.values) {
+      for (final fails in action == 'create' ? [false, true] : [false]) {
+        // A succeeding create across an account switch is covered above.
+        if (action == 'create' &&
+            change == SessionChange.switchAccount &&
+            !fails) {
+          continue;
+        }
+        final outcome = fails ? 'failing ' : '';
+        testWidgets(
+          'an in-flight $outcome$action sent as A recovers after ${change.name}',
+          (tester) async {
+            final session = Session(), schedules = ScheduleFake();
+            await open(
+              tester,
+              schedules,
+              FakeExpensesRepository(),
+              session: session,
+              templates: rentTemplates(),
+              screen: screen,
+            );
+            final pending = schedules.pendingAction = Completer<void>();
+            await tester.tap(find.widgetWithText(TextButton, opener));
+            await tester.pumpAndSettle();
+            if (action == 'create') {
+              await tester.enterText(
+                find.widgetWithText(TextFormField, 'Schedule name'),
+                'A rent',
+              );
+            }
+            await tester.tap(find.widgetWithText(FilledButton, confirm));
+            await tester.pump();
+            final now = await session.change(tester, change);
+            fails
+                ? pending.completeError(StateError('offline'))
+                : pending.complete();
+            await tester.pumpAndSettle();
+            expect(schedules.calls, ['$action:${testUser.id}']);
+            expect(find.text(scheduleFailure), findsNothing);
+            expect(tester.takeException(), isNull);
+            if (now == null) {
+              expect(find.text('Sign in'), findsWidgets);
+              return;
+            }
+            if (action == 'create') {
+              // A's completion must not navigate the later session.
+              expect(find.byType(ExpenseSchedulesScreen), findsNothing);
+            }
+            await expectUsable(tester, screen, opener);
+          },
+        );
+      }
+    }
+  }
+
+  // Control for the case above: without a session change the failure is
+  // reported and the screen stays put.
+  testWidgets('a failing schedule create is reported to its own session', (
+    tester,
+  ) async {
+    final schedules = ScheduleFake();
+    await open(
+      tester,
+      schedules,
+      FakeExpensesRepository(),
+      templates: rentTemplates(),
+      screen: 'Expense templates',
+    );
+    final pending = schedules.pendingAction = Completer<void>();
+    await tester.tap(find.widgetWithText(TextButton, 'Create schedule'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Schedule name'),
+      'A rent',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save schedule'));
+    await tester.pump();
+    pending.completeError(StateError('offline'));
+    await tester.pumpAndSettle();
+    expect(schedules.calls, ['create:${testUser.id}']);
+    expect(find.text(scheduleFailure), findsOneWidget);
+    expect(find.byType(ExpenseSchedulesScreen), findsNothing);
   });
 }

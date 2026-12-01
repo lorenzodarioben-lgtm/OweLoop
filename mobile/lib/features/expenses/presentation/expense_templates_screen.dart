@@ -8,6 +8,7 @@ import '../data/expense_templates_repository.dart';
 import '../data/expense_schedules_repository.dart';
 import '../../authentication/state/authentication_providers.dart';
 import 'expense_schedules_screen.dart';
+import 'session_bound_dialog.dart';
 
 class ExpenseTemplatesScreen extends ConsumerWidget {
   const ExpenseTemplatesScreen({required this.groupId, super.key});
@@ -16,6 +17,13 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final group = ref.watch(groupDetailControllerProvider(groupId)).state.group;
     final templates = ref.watch(expenseTemplatesProvider(groupId));
+    // The session this list was built in. An opener tap delivered after a
+    // change, including A to B to A, is refused.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Expense templates'),
@@ -78,11 +86,15 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                               final auth = ref.read(
                                 authenticationControllerProvider,
                               );
+                              if (!auth.isCurrentSession(built)) return;
                               final session = auth.authenticatedSession;
                               final config = await showScheduleConfiguration(
                                 context,
                                 auth: auth,
                               );
+                              // showAuthenticatedDialog already yields null
+                              // after a change; this recheck is kept as
+                              // defence in depth, no test distinguishes it.
                               if (config == null ||
                                   !context.mounted ||
                                   !auth.isCurrentSession(session)) {
@@ -114,10 +126,17 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                             child: const Text('Create schedule'),
                           ),
                           TextButton(
-                            onPressed: () => context.push(
-                              AppRoutes.newExpensePath(groupId),
-                              extra: template,
-                            ),
+                            onPressed: () {
+                              if (!ref
+                                  .read(authenticationControllerProvider)
+                                  .isCurrentSession(built)) {
+                                return;
+                              }
+                              context.push(
+                                AppRoutes.newExpensePath(groupId),
+                                extra: bindToSession(ref, template),
+                              );
+                            },
                             child: const Text('Review / use'),
                           ),
                           if (template.canEdit)
@@ -126,6 +145,7 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                                 final auth = ref.read(
                                   authenticationControllerProvider,
                                 );
+                                if (!auth.isCurrentSession(built)) return;
                                 final session = auth.authenticatedSession;
                                 final confirmed =
                                     await showAuthenticatedDialog<bool>(
@@ -138,17 +158,13 @@ class ExpenseTemplatesScreen extends ConsumerWidget {
                                         ),
                                         actions: [
                                           TextButton(
-                                            onPressed: () => Navigator.pop(
-                                              dialogContext,
-                                              false,
-                                            ),
+                                            onPressed: () =>
+                                                popDialog(dialogContext, false),
                                             child: const Text('Cancel'),
                                           ),
                                           FilledButton(
-                                            onPressed: () => Navigator.pop(
-                                              dialogContext,
-                                              true,
-                                            ),
+                                            onPressed: () =>
+                                                popDialog(dialogContext, true),
                                             child: const Text('Delete'),
                                           ),
                                         ],

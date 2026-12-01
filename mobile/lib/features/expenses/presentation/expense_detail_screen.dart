@@ -10,6 +10,7 @@ import '../state/expenses_providers.dart';
 import '../state/expenses_state.dart';
 import 'expense_feedback.dart';
 import 'expense_receipts_section.dart';
+import 'session_bound_dialog.dart';
 import '../data/receipts_repository.dart';
 
 class ExpenseDetailScreen extends ConsumerWidget {
@@ -52,6 +53,7 @@ class ExpenseDetailScreen extends ConsumerWidget {
             isVoiding: state.isVoiding,
             errorMessage: state.errorMessage,
             showReceipts: ref.watch(receiptsEnabledProvider),
+            onDuplicate: _duplicate(context, ref, state.expense!),
             onVoid: () async {
               final wasVoided = await controller.voidExpense();
               if (wasVoided) {
@@ -73,6 +75,21 @@ class ExpenseDetailScreen extends ConsumerWidget {
       ),
     );
   }
+
+  /// Binds [expense] to the session this page is built in. A tap delivered
+  /// after a session change, before the next frame, opens nothing, and a
+  /// change while the push is pending closes the form before it fills.
+  VoidCallback _duplicate(
+    BuildContext context,
+    WidgetRef ref,
+    ExpenseRecord expense,
+  ) {
+    final extra = bindToSession(ref, expense);
+    return () {
+      if (isStaleRouteExtra(ref, extra)) return;
+      context.go(AppRoutes.newExpensePath(extra.groupId), extra: extra);
+    };
+  }
 }
 
 class _ExpenseDetailContent extends StatelessWidget {
@@ -81,6 +98,7 @@ class _ExpenseDetailContent extends StatelessWidget {
     required this.isVoiding,
     required this.errorMessage,
     required this.onVoid,
+    required this.onDuplicate,
     required this.showReceipts,
   });
 
@@ -88,6 +106,7 @@ class _ExpenseDetailContent extends StatelessWidget {
   final bool isVoiding;
   final String? errorMessage;
   final Future<void> Function() onVoid;
+  final VoidCallback onDuplicate;
   final bool showReceipts;
 
   @override
@@ -139,12 +158,7 @@ class _ExpenseDetailContent extends StatelessWidget {
                 label: const Text('Void expense'),
               ),
               OutlinedButton.icon(
-                onPressed: isVoiding
-                    ? null
-                    : () => context.go(
-                        AppRoutes.newExpensePath(expense.groupId),
-                        extra: expense,
-                      ),
+                onPressed: isVoiding ? null : onDuplicate,
                 icon: const Icon(Icons.copy_outlined),
                 label: const Text('Void and duplicate'),
               ),
