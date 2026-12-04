@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
 import '../../activity/presentation/expense_activity_section.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
 import '../../balances/state/balances_providers.dart';
 import '../domain/expense_models.dart';
 import '../state/expenses_providers.dart';
@@ -28,6 +30,13 @@ class ExpenseDetailScreen extends ConsumerWidget {
     final request = (groupId: groupId, expenseId: expenseId);
     final controller = ref.read(expenseDetailControllerProvider(request));
     final state = ref.watch(expenseDetailControllerProvider(request)).state;
+    // The session this page was built in. A tap delivered after a change,
+    // before the next frame rebuilds the page, opens nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('Expense details')),
@@ -54,26 +63,65 @@ class ExpenseDetailScreen extends ConsumerWidget {
             errorMessage: state.errorMessage,
             showReceipts: ref.watch(receiptsEnabledProvider),
             onDuplicate: _duplicate(context, ref, state.expense!),
-            onVoid: () async {
-              final wasVoided = await controller.voidExpense();
-              if (wasVoided) {
-                await Future.wait([
-                  ref.read(expenseHistoryControllerProvider(groupId)).refresh(),
-                  ref
-                      .read(
-                        groupBalancesControllerProvider((
-                          groupId: groupId,
-                          currencyCode: state.expense!.total.currencyCode,
-                        )),
-                      )
-                      .refresh(),
-                ]);
-              }
-            },
+            onVoid: () => _confirmVoid(context, ref, built, state.expense!),
           ),
         },
       ),
     );
+  }
+
+  /// Asks to void [expense] in the session [built], the one this page was
+  /// built in. The dialog closes when that session ends, and a confirm that
+  /// arrives after a change, including a return to the same account, voids
+  /// nothing.
+  Future<void> _confirmVoid(
+    BuildContext context,
+    WidgetRef ref,
+    Object? built,
+    ExpenseRecord expense,
+  ) async {
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(built)) return;
+    final controller = ref.read(
+      expenseDetailControllerProvider((groupId: groupId, expenseId: expenseId)),
+    );
+    final shouldVoid = await showAuthenticatedDialog<bool>(
+      context: context,
+      auth: auth,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Void this expense?'),
+        content: const Text(
+          'The expense will remain in the group history, but it will no longer affect balances.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => popDialog(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => popDialog(dialogContext, true),
+            child: const Text('Void expense'),
+          ),
+        ],
+      ),
+    );
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    if (shouldVoid != true || !auth.isCurrentSession(built)) return;
+    final wasVoided = await controller.voidExpense();
+    if (wasVoided && auth.isCurrentSession(built)) {
+      await Future.wait([
+        ref.read(expenseHistoryControllerProvider(groupId)).refresh(),
+        ref
+            .read(
+              groupBalancesControllerProvider((
+                groupId: groupId,
+                currencyCode: expense.total.currencyCode,
+              )),
+            )
+            .refresh(),
+      ]);
+    }
   }
 
   /// Binds [expense] to the session this page is built in. A tap delivered
@@ -145,9 +193,7 @@ class _ExpenseDetailContent extends StatelessWidget {
             runSpacing: 12,
             children: [
               FilledButton.tonalIcon(
-                onPressed: isVoiding
-                    ? null
-                    : () => _confirmVoid(context, onVoid: onVoid),
+                onPressed: isVoiding ? null : onVoid,
                 icon: isVoiding
                     ? const SizedBox(
                         height: 18,
@@ -209,32 +255,6 @@ class _ExpenseDetailContent extends StatelessWidget {
           ),
       ],
     );
-  }
-
-  Future<void> _confirmVoid(
-    BuildContext context, {
-    required Future<void> Function() onVoid,
-  }) async {
-    final shouldVoid = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Void this expense?'),
-        content: const Text(
-          'The expense will remain in the group history, but it will no longer affect balances.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Void expense'),
-          ),
-        ],
-      ),
-    );
-    if (shouldVoid == true) await onVoid();
   }
 }
 

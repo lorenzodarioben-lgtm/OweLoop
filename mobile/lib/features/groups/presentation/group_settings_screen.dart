@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../guest_claims/presentation/guest_claim_dialog.dart';
 import '../../guest_claims/presentation/group_guest_claims_section.dart';
 import '../../invitations/presentation/group_invitations_section.dart';
@@ -18,6 +21,8 @@ final groupLifecycleProvider = FutureProvider.autoDispose
       return ref.watch(groupsRepositoryProvider).loadLifecycleEvents(id);
     });
 
+enum _MemberAction { claim, promote, demote, transfer, remove }
+
 class GroupSettingsScreen extends ConsumerStatefulWidget {
   const GroupSettingsScreen({required this.groupId, super.key});
 
@@ -32,6 +37,7 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   bool _initialized = false;
+  Object? _built;
 
   @override
   void dispose() {
@@ -50,113 +56,129 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
     });
   }
 
+  /// Whether the session this page was last built in is still current. A tap
+  /// delivered after a change, before the next frame rebuilds the page, is
+  /// refused.
+  bool _builtSessionIsCurrent() =>
+      ref.read(authenticationControllerProvider).isCurrentSession(_built);
+
   Future<void> _rename(GroupDetailController controller) async {
+    if (!_builtSessionIsCurrent()) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     await controller.rename(GroupRenameInput(name: _nameController.text));
   }
 
-  Future<void> _archive(GroupDetailController controller) async {
-    final confirmed = await showDialog<bool>(
+  /// Shows a confirmation bound to the current session. True only when it
+  /// was confirmed and that session is still current; the dialog closes when
+  /// the session ends.
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String confirm,
+  }) async {
+    if (!_builtSessionIsCurrent()) return false;
+    final auth = ref.read(authenticationControllerProvider);
+    final session = auth.authenticatedSession;
+    final confirmed = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Archive group?'),
-        content: const Text(
-          'History stays visible, but no new expenses, settlements, or member changes can be made.',
-        ),
+        title: Text(title),
+        content: Text(message),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => popDialog(dialogContext, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Archive group'),
+            onPressed: () => popDialog(dialogContext, true),
+            child: Text(confirm),
           ),
         ],
       ),
     );
-    if (confirmed == true && await controller.archive() && mounted) {
-      await ref.read(groupsControllerProvider).refresh();
-      if (mounted) context.go(AppRoutes.home);
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    return confirmed == true && mounted && auth.isCurrentSession(session);
+  }
+
+  /// Whether [session] is still the authenticated session and this page is
+  /// still mounted. Checked after every await of an archive or reopen, so a
+  /// completion that lands after a change neither refreshes nor navigates.
+  bool _stillIn(Object? session) =>
+      mounted &&
+      ref.read(authenticationControllerProvider).isCurrentSession(session);
+
+  Future<void> _archive(GroupDetailController controller) async {
+    // _confirm refuses unless this is the session the page was built in.
+    final session = ref
+        .read(authenticationControllerProvider)
+        .authenticatedSession;
+    final confirmed = await _confirm(
+      title: 'Archive group?',
+      message:
+          'History stays visible, but no new expenses, settlements, or member changes can be made.',
+      confirm: 'Archive group',
+    );
+    if (!confirmed || !await controller.archive() || !_stillIn(session)) {
+      return;
     }
+    await ref.read(groupsControllerProvider).refresh();
+    if (mounted && _stillIn(session)) context.go(AppRoutes.home);
   }
 
   Future<void> _reopen(GroupDetailController controller) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Reopen group?'),
-        content: const Text(
+    final session = ref
+        .read(authenticationControllerProvider)
+        .authenticatedSession;
+    final confirmed = await _confirm(
+      title: 'Reopen group?',
+      message:
           'Balances and history stay unchanged. Members can record external settlements and new expenses again. This action is audited.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Reopen group'),
-          ),
-        ],
-      ),
+      confirm: 'Reopen group',
     );
-    if (confirmed == true && await controller.reopen()) {
-      ref.invalidate(groupLifecycleProvider(widget.groupId));
-      await ref.read(groupsControllerProvider).refresh();
+    if (!confirmed || !await controller.reopen() || !_stillIn(session)) {
+      return;
     }
+    ref.invalidate(groupLifecycleProvider(widget.groupId));
+    await ref.read(groupsControllerProvider).refresh();
   }
 
-  Future<void> _remove(
+  Future<void> _memberAction(
     GroupDetailController controller,
     GroupMember member,
+    _MemberAction action,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Remove ${member.displayName}?'),
-        content: const Text(
-          'Their existing expenses and balances will remain in the group history.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Remove member'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await controller.removeMember(member.id);
-  }
-
-  Future<void> _transferOwnership(
-    GroupDetailController controller,
-    GroupMember member,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Transfer ownership to ${member.displayName}?'),
-        content: const Text(
-          'You will become an administrator. The new owner will manage the group from then on.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Transfer ownership'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await controller.transferOwnership(member.id);
+    if (!_builtSessionIsCurrent()) return;
+    switch (action) {
+      case _MemberAction.remove:
+        final confirmed = await _confirm(
+          title: 'Remove ${member.displayName}?',
+          message:
+              'Their existing expenses and balances will remain in the group history.',
+          confirm: 'Remove member',
+        );
+        if (confirmed) await controller.removeMember(member.id);
+      case _MemberAction.promote:
+        await controller.setMemberRole(member.id, GroupRole.admin);
+      case _MemberAction.demote:
+        await controller.setMemberRole(member.id, GroupRole.member);
+      case _MemberAction.transfer:
+        final confirmed = await _confirm(
+          title: 'Transfer ownership to ${member.displayName}?',
+          message:
+              'You will become an administrator. The new owner will manage the group from then on.',
+          confirm: 'Transfer ownership',
+        );
+        if (confirmed) await controller.transferOwnership(member.id);
+      case _MemberAction.claim:
+        await showAuthenticatedDialog<void>(
+          context: context,
+          auth: ref.read(authenticationControllerProvider),
+          builder: (_) =>
+              GuestClaimDialog(groupId: widget.groupId, guest: member),
+        );
+    }
   }
 
   @override
@@ -165,6 +187,11 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
         .watch(groupDetailControllerProvider(widget.groupId))
         .state;
     final controller = ref.read(groupDetailControllerProvider(widget.groupId));
+    _built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Group settings')),
       body: SafeArea(
@@ -191,8 +218,7 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
             onRename: _rename,
             onArchive: _archive,
             onReopen: _reopen,
-            onRemove: _remove,
-            onTransferOwnership: _transferOwnership,
+            onMemberAction: _memberAction,
           ),
         },
       ),
@@ -210,8 +236,7 @@ class _SettingsContent extends StatelessWidget {
     required this.onRename,
     required this.onArchive,
     required this.onReopen,
-    required this.onRemove,
-    required this.onTransferOwnership,
+    required this.onMemberAction,
   });
 
   final GroupDetailState state;
@@ -222,9 +247,8 @@ class _SettingsContent extends StatelessWidget {
   final Future<void> Function(GroupDetailController) onRename;
   final Future<void> Function(GroupDetailController) onArchive;
   final Future<void> Function(GroupDetailController) onReopen;
-  final Future<void> Function(GroupDetailController, GroupMember) onRemove;
-  final Future<void> Function(GroupDetailController, GroupMember)
-  onTransferOwnership;
+  final Future<void> Function(GroupDetailController, GroupMember, _MemberAction)
+  onMemberAction;
 
   @override
   Widget build(BuildContext context) {
@@ -281,58 +305,34 @@ class _SettingsContent extends StatelessWidget {
             title: Text(member.displayName),
             subtitle: Text(member.isGuest ? 'Guest' : member.role.label),
             trailing: canManage && member.role != GroupRole.owner
-                ? PopupMenuButton<String>(
-                    onSelected: (action) async {
-                      switch (action) {
-                        case 'remove':
-                          await onRemove(controller, member);
-                        case 'promote':
-                          await controller.setMemberRole(
-                            member.id,
-                            GroupRole.admin,
-                          );
-                        case 'demote':
-                          await controller.setMemberRole(
-                            member.id,
-                            GroupRole.member,
-                          );
-                        case 'transfer':
-                          await onTransferOwnership(controller, member);
-                        case 'claim':
-                          await showDialog<void>(
-                            context: context,
-                            builder: (_) => GuestClaimDialog(
-                              groupId: group.id,
-                              guest: member,
-                            ),
-                          );
-                      }
-                    },
+                ? PopupMenuButton<_MemberAction>(
+                    onSelected: (action) =>
+                        onMemberAction(controller, member, action),
                     itemBuilder: (_) => [
                       if (member.isGuest)
                         const PopupMenuItem(
-                          value: 'claim',
+                          value: _MemberAction.claim,
                           child: Text('Request account claim'),
                         ),
                       if (isOwner &&
                           !member.isGuest &&
                           member.role == GroupRole.member)
                         const PopupMenuItem(
-                          value: 'promote',
+                          value: _MemberAction.promote,
                           child: Text('Make admin'),
                         ),
                       if (isOwner && member.role == GroupRole.admin)
                         const PopupMenuItem(
-                          value: 'demote',
+                          value: _MemberAction.demote,
                           child: Text('Remove admin role'),
                         ),
                       if (isOwner && !member.isGuest)
                         const PopupMenuItem(
-                          value: 'transfer',
+                          value: _MemberAction.transfer,
                           child: Text('Transfer ownership'),
                         ),
                       const PopupMenuItem(
-                        value: 'remove',
+                        value: _MemberAction.remove,
                         child: Text('Remove member'),
                       ),
                     ],

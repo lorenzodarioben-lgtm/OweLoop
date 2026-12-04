@@ -3,8 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/router.dart';
 
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
 import '../../balances/state/balances_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../domain/settlement_models.dart';
+import '../state/settlements_controller.dart';
 import '../state/settlements_providers.dart';
 import '../state/settlements_state.dart';
 
@@ -23,6 +27,13 @@ class SettlementHistorySection extends ConsumerWidget {
     final request = (groupId: groupId, currencyCode: currencyCode);
     final controller = ref.read(settlementHistoryControllerProvider(request));
     final state = ref.watch(settlementHistoryControllerProvider(request)).state;
+    // The session this section was built in. A tap delivered after a change,
+    // before the next frame rebuilds it, opens nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -67,38 +78,29 @@ class SettlementHistorySection extends ConsumerWidget {
             state: state.copyWith(
               settlements: state.settlements.take(5).toList(),
             ),
-            onVoid: (settlement) => _confirmVoid(
-              context,
-              settlement: settlement,
-              onConfirm: () async {
-                final wasVoided = await controller.voidSettlement(
-                  settlement.id,
-                );
-                if (wasVoided) {
-                  await ref
-                      .read(
-                        groupBalancesControllerProvider((
-                          groupId: groupId,
-                          currencyCode: currencyCode,
-                        )),
-                      )
-                      .refresh();
-                }
-              },
-            ),
+            onVoid: (settlement) =>
+                _confirmVoid(context, ref, built, controller, settlement),
           ),
         },
       ],
     );
   }
 
+  /// Asks to void [settlement] in the session [built]. The dialog closes
+  /// when that session ends, and a confirm that arrives after a change,
+  /// including a return to the same account, voids nothing.
   Future<void> _confirmVoid(
-    BuildContext context, {
-    required SettlementRecord settlement,
-    required Future<void> Function() onConfirm,
-  }) async {
-    final shouldVoid = await showDialog<bool>(
+    BuildContext context,
+    WidgetRef ref,
+    Object? built,
+    SettlementHistoryController controller,
+    SettlementRecord settlement,
+  ) async {
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(built)) return;
+    final shouldVoid = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Void settlement?'),
         content: Text(
@@ -106,17 +108,30 @@ class SettlementHistorySection extends ConsumerWidget {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => popDialog(dialogContext, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => popDialog(dialogContext, true),
             child: const Text('Void settlement'),
           ),
         ],
       ),
     );
-    if (shouldVoid == true) await onConfirm();
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    if (shouldVoid != true || !auth.isCurrentSession(built)) return;
+    final wasVoided = await controller.voidSettlement(settlement.id);
+    if (wasVoided && auth.isCurrentSession(built)) {
+      await ref
+          .read(
+            groupBalancesControllerProvider((
+              groupId: groupId,
+              currencyCode: currencyCode,
+            )),
+          )
+          .refresh();
+    }
   }
 }
 

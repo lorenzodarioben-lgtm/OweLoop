@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../data/account_repository.dart';
+import 'authenticated_dialog.dart';
 import '../state/authentication_providers.dart';
 import '../validation/auth_validators.dart';
 import '../../../core/operations/financial_operations_providers.dart';
@@ -22,6 +24,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   final _name = TextEditingController();
   bool _busy = false;
   String? _message;
+
+  /// The session this page was last built in.
+  Object? _built;
   @override
   void initState() {
     super.initState();
@@ -146,28 +151,38 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     }
   }
 
+  /// Deletes the account of the session this page was built in. The opener,
+  /// both dialogs and the step before the send are bound to that session, so
+  /// a change, including a return to the same account, never deletes under
+  /// another session. Once the server confirms deletion, cleanup clears only
+  /// accountId's own local stores, whatever session is current. Only
+  /// accountDeleted() and the failure message require the same session.
   Future<void> _delete() async {
-    final accountId = ref.read(authenticationControllerProvider).state.user?.id;
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(_built)) return;
+    final session = auth.authenticatedSession;
+    final accountId = auth.state.user?.id;
     if (accountId == null) return;
     setState(() => _busy = true);
     try {
       final blockers = await ref
           .read(accountRepositoryProvider)
           .deletionBlockers();
-      if (!mounted) return;
+      if (!mounted || !auth.isCurrentSession(session)) return;
       if (blockers.isNotEmpty) {
         setState(() {
           _busy = false;
           _message = null;
         });
-        await showDialog<void>(
+        await showAuthenticatedDialog<void>(
           context: context,
+          auth: auth,
           builder: (dialogContext) => AlertDialog(
             title: const Text('Resolve account blockers'),
             content: SingleChildScrollView(child: Text(blockers.join('\n\n'))),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: () => popDialog<void>(dialogContext),
                 child: const Text('Close'),
               ),
             ],
@@ -175,24 +190,37 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         );
         return;
       }
-      final password = await showDialog<String>(
+      final password = await showAuthenticatedDialog<String>(
         context: context,
-        builder: (context) => const _DeleteAccountDialog(),
+        auth: auth,
+        builder: (_) => const _DeleteAccountDialog(),
       );
-      if (password == null) return;
+      // showAuthenticatedDialog already yields null after a change; this
+      // recheck is kept as defence in depth.
+      if (password == null || !mounted || !auth.isCurrentSession(session)) {
+        return;
+      }
+      // Read before the send: a successful deletion signs this device out,
+      // which can dispose this page before the cleanup below runs.
+      final operations = ref.read(financialOperationStoreProvider);
+      final drafts = ref.read(expenseDraftStoreProvider);
+      final exports = ref.read(exportSharingProvider);
+      final preferences = ref.read(devicePreferencesProvider);
       await ref.read(accountRepositoryProvider).deleteAccount(password);
-      // Keep other accounts' data intact. Clear this account's saved payloads.
+      // Deletion of accountId is confirmed. Its saved payloads are cleared
+      // whatever session is current now, including none after the local
+      // sign-out that follows deletion; only accountId's keys are touched.
       try {
-        await ref.read(financialOperationStoreProvider).write(accountId, []);
-        await ref.read(expenseDraftStoreProvider).deleteAccount(accountId);
-        await ref.read(exportSharingProvider).clearAccount(accountId);
-        await ref.read(devicePreferencesProvider).deleteAccount(accountId);
+        await operations.write(accountId, []);
+        await drafts.deleteAccount(accountId);
+        await exports.clearAccount(accountId);
+        await preferences.deleteAccount(accountId);
       } catch (_) {
         /* encrypted data remains inaccessible to other accounts */
       }
-      ref.read(authenticationControllerProvider).accountDeleted();
+      if (auth.isCurrentSession(session)) auth.accountDeleted();
     } catch (error) {
-      if (mounted) {
+      if (mounted && auth.isCurrentSession(session)) {
         setState(
           () => _message =
               'Deletion is not confirmed. Check ownership, balances, your current password, and the deployed delete-account function before retrying.',
@@ -206,6 +234,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authenticationControllerProvider).state;
+    _built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Account')),
       body: SafeArea(
@@ -305,11 +338,11 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
     ),
     actions: [
       TextButton(
-        onPressed: () => Navigator.pop(context),
+        onPressed: () => popDialog<String>(context),
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: () => Navigator.pop(context, _password.text),
+        onPressed: () => popDialog(context, _password.text),
         child: const Text('Delete account'),
       ),
     ],
