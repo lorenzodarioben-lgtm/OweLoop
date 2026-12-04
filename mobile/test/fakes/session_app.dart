@@ -11,17 +11,19 @@ import 'package:oweloop/features/expenses/data/expense_templates_repository.dart
 import 'package:oweloop/features/expenses/domain/expense_models.dart';
 import 'package:oweloop/features/expenses/state/expenses_providers.dart';
 import 'package:oweloop/features/groups/state/groups_providers.dart';
+import 'package:oweloop/features/guest_claims/state/guest_claims_providers.dart';
+import 'package:oweloop/features/invitations/state/invitations_providers.dart';
 import 'package:oweloop/features/settlements/state/settlements_providers.dart';
 
 import 'activity_fakes.dart';
 import 'balances_fakes.dart';
+import 'dialog_session_fakes.dart';
 import 'expense_drafts_fakes.dart';
 import 'expense_schedules_fakes.dart';
 import 'expense_templates_fakes.dart';
 import 'expenses_fakes.dart';
 import 'groups_fakes.dart';
 import 'session_fakes.dart';
-import 'settlements_fakes.dart';
 
 /// The whole app over fakes for session-change regressions. Every mutating
 /// fake records the account signed in when the request reaches it.
@@ -29,7 +31,16 @@ class SessionApp {
   final session = Session();
   final templates = rentTemplates();
   final schedules = ScheduleFake();
-  final expenses = FakeExpensesRepository();
+
+  /// Group, settlement, expense-void, claim and invitation mutations.
+  final log = CallLog();
+  late final FakeExpensesRepository expenses = RecordingExpensesRepository(log);
+  late final groups = RecordingGroupsRepository(log, groups: [testGroup])
+    ..groupsById[testGroup.id] = testGroup
+    ..membersByGroupId[testGroup.id] = const [testOwnerMember, testGuestMember];
+  late final settlements = RecordingSettlementsRepository(log);
+  late final guestClaims = RecordingGuestClaimsRepository(log);
+  late final invitations = RecordingInvitationsRepository(log);
   final drafts = MemoryExpenseDraftStore();
 
   /// Extra provider overrides, applied after the fakes above.
@@ -44,12 +55,6 @@ class SessionApp {
 
   /// Starts the app as account A on the home screen.
   Future<void> start(WidgetTester tester) async {
-    final groups = FakeGroupsRepository(groups: const [testGroup])
-      ..groupsById[testGroup.id] = testGroup
-      ..membersByGroupId[testGroup.id] = const [
-        testOwnerMember,
-        testGuestMember,
-      ];
     expenses.createHandler = (input) async {
       expenseCalls.add('${input.description}:$account');
       return ExpenseRecord(
@@ -72,9 +77,9 @@ class SessionApp {
           balancesRepositoryProvider.overrideWithValue(
             FakeBalancesRepository(),
           ),
-          settlementsRepositoryProvider.overrideWithValue(
-            FakeSettlementsRepository(),
-          ),
+          settlementsRepositoryProvider.overrideWithValue(settlements),
+          guestClaimsRepositoryProvider.overrideWithValue(guestClaims),
+          invitationsRepositoryProvider.overrideWithValue(invitations),
           expensesRepositoryProvider.overrideWithValue(expenses),
           expenseTemplatesRepositoryProvider.overrideWithValue(templates),
           expenseSchedulesRepositoryProvider.overrideWithValue(schedules),
@@ -93,6 +98,7 @@ class SessionApp {
     );
     templates.account = () => account;
     schedules.account = () => account;
+    log.account = () => account;
     await tester.pumpAndSettle();
   }
 
