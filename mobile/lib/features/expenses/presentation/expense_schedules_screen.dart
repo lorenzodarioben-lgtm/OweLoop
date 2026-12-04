@@ -8,6 +8,7 @@ import '../../authentication/state/authentication_controller.dart';
 import '../../authentication/state/authentication_providers.dart';
 import '../data/expense_schedules_repository.dart';
 import '../domain/expense_schedule.dart';
+import 'schedule_end_date_field.dart';
 import 'session_bound_dialog.dart';
 
 class ExpenseSchedulesScreen extends ConsumerStatefulWidget {
@@ -94,7 +95,7 @@ class _ExpenseSchedulesScreenState
       if (_current(generation, session)) {
         setState(
           () => _error =
-              'The schedule changed or could not be saved. Refresh before retrying. Calendar edits must start tomorrow or later. No expense is confirmed.',
+              'The schedule changed or could not be saved. Refresh before retrying. Calendar edits must start tomorrow or later; an edited end date must be today or later. No expense is confirmed.',
         );
       }
     } finally {
@@ -180,7 +181,7 @@ class _ExpenseSchedulesScreenState
                           ? 'Cancelled'
                           : schedule.enabled
                           ? 'Enabled'
-                          : 'Paused'} · Next: ${schedule.nextDate ?? 'none'}',
+                          : 'Paused'} · Next: ${schedule.nextDate ?? 'none'} · Ends: ${schedule.endDate ?? 'never'}',
                     ),
                     if (schedule.canEdit)
                       Wrap(
@@ -391,6 +392,7 @@ Future<Map<String, dynamic>?> showScheduleConfiguration(
   var timezone = schedule?.timezone ?? 'UTC';
   var cadence = schedule?.cadence ?? 'monthly';
   var enabled = schedule?.enabled ?? true;
+  var endDate = schedule?.endDate ?? '';
   return showAuthenticatedDialog<Map<String, dynamic>>(
     context: context,
     auth: auth,
@@ -440,6 +442,11 @@ Future<Map<String, dynamic>?> showScheduleConfiguration(
                   onChanged: (v) => date = v,
                   validator: calendarDateError,
                 ),
+                ScheduleEndDateField(
+                  initialValue: endDate,
+                  anchorDate: () => date,
+                  onChanged: (v) => endDate = v,
+                ),
                 TextFormField(
                   initialValue: timezone,
                   decoration: const InputDecoration(
@@ -474,6 +481,7 @@ Future<Map<String, dynamic>?> showScheduleConfiguration(
                   'p_cadence': cadence,
                   'p_anchor_date': date.trim(),
                   'p_timezone': timezone.trim(),
+                  'p_end_date': scheduleEndDateValue(endDate),
                   if (schedule != null) 'p_enabled': enabled,
                 });
               }

@@ -5,18 +5,20 @@ import 'package:oweloop/features/expenses/domain/expense_schedule.dart';
 
 import 'groups_fakes.dart';
 
-ExpenseSchedule scheduleNamed(String name) => ExpenseSchedule.fromMap({
-  'id': 'schedule',
-  'name': name,
-  'template_name': 'Pinned rent',
-  'cadence': 'monthly',
-  'anchor_date': '2026-01-31',
-  'timezone': 'Australia/Sydney',
-  'enabled': true,
-  'can_edit': true,
-  'revision': 1,
-  'next_due_date': '2026-11-30',
-});
+ExpenseSchedule scheduleNamed(String name, {String? endDate}) =>
+    ExpenseSchedule.fromMap({
+      'id': 'schedule',
+      'name': name,
+      'template_name': 'Pinned rent',
+      'cadence': 'monthly',
+      'anchor_date': '2026-01-31',
+      'timezone': 'Australia/Sydney',
+      'enabled': true,
+      'can_edit': true,
+      'revision': 1,
+      'next_due_date': '2026-11-30',
+      'end_date': endDate,
+    });
 
 class ScheduleFake implements ExpenseSchedulesRepository {
   bool fail = false;
@@ -25,6 +27,12 @@ class ScheduleFake implements ExpenseSchedulesRepository {
   int loads = 0;
   int skips = 0;
   Completer<ExpenseSchedulePage>? delayed;
+
+  /// End date of the schedule each load lists; null is open-ended.
+  String? endDate;
+
+  /// The configuration map each create or update received, in order.
+  final List<Map<String, dynamic>> configurations = [];
 
   /// Create and update also wait for this, after [pendingAction].
   Completer<void>? delayedWrite;
@@ -58,7 +66,7 @@ class ScheduleFake implements ExpenseSchedulesRepository {
       return once.future;
     }
     return ExpenseSchedulePage(
-      [scheduleNamed('Rent reminder')],
+      [scheduleNamed('Rent reminder', endDate: endDate)],
       [
         ExpenseOccurrence.fromMap({
           'id': 'occurrence',
@@ -103,6 +111,7 @@ class ScheduleFake implements ExpenseSchedulesRepository {
     Map<String, dynamic> configuration,
   ) async {
     creates++;
+    configurations.add(Map.of(configuration));
     await _record('create');
     await delayedWrite?.future;
   }
@@ -114,6 +123,7 @@ class ScheduleFake implements ExpenseSchedulesRepository {
     bool cancel = false,
   }) async {
     updates++;
+    configurations.add(Map.of(configuration));
     await _record(cancel ? 'cancel' : 'update');
     await delayedWrite?.future;
   }
