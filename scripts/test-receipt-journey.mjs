@@ -53,6 +53,19 @@ const jpegReceipt=(await upload(a,{...payload,receipt_id:jpegId,mime_type:'image
 const jpegMetadata=(await rpc(a,'get_expense_receipts',{p_expense_id:expense.id})).data.receipts.find(x=>x.id===jpegId);
 check(jpegReceipt.state==='ready'&&(await call(`/storage/v1/object/authenticated/oweloop-receipts/${jpegMetadata.object_key}`,{user:b,method:'GET',binary:true})).data.equals(jpeg),'JPEG upload and authorized download retain exact bytes.');
 await call(objectPath,{user:c,method:'GET',allowed:[400,403,404]});
+for(const [name,mime,extension] of [['receipt.webp','image/webp','.webp'],['receipt.pdf','application/pdf','.pdf']]) {
+  const file=readFileSync(new URL(`./fixtures/${name}`,import.meta.url));
+  const fileId=randomUUID();
+  const other=mime==='image/webp'?'application/pdf':'image/webp';
+  await upload(a,{...payload,receipt_id:fileId,mime_type:other,data_base64:file.toString('base64')},[400]);
+  const stored=(await upload(a,{...payload,receipt_id:fileId,mime_type:mime,data_base64:file.toString('base64')})).data;
+  const row=(await rpc(a,'get_expense_receipts',{p_expense_id:expense.id})).data.receipts.find(x=>x.id===fileId);
+  check(stored.state==='ready'&&row.mime_type===mime&&row.object_key===`${expense.id}/${fileId}${extension}`,`${mime} upload is ready under an opaque type-derived key.`);
+  check((await call(`/storage/v1/object/authenticated/oweloop-receipts/${row.object_key}`,{user:b,method:'GET',binary:true})).data.equals(file),`${mime} authorized download retains exact bytes.`);
+  await call(`/storage/v1/object/authenticated/oweloop-receipts/${row.object_key}`,{user:c,method:'GET',allowed:[400,403,404]});
+}
+const truncatedPdf=readFileSync(new URL('./fixtures/receipt.pdf',import.meta.url)).subarray(0,-7);
+check((await upload(a,{...payload,receipt_id:randomUUID(),mime_type:'application/pdf',data_base64:truncatedPdf.toString('base64')},[400])).data.code==='receipt_rejected','Truncated PDF is rejected before reservation with the explicit marker.');
 await call(`/storage/v1/object/public/oweloop-receipts/${metadata[0].object_key}`,{method:'GET',allowed:[400,403,404]});
 await call(`/storage/v1/object/oweloop-receipts/${expense.id}/${randomUUID()}.png`,{user:a,body:bytes,raw:true,allowed:[400,403]});
 await call(`/rest/v1/expense_receipts?id=eq.${id}`,{user:a,method:'PATCH',body:{state:'ready'},allowed:[403]});

@@ -1,4 +1,5 @@
 export const MAX_RECEIPT_BYTES=4*1024*1024;
+export const RECEIPT_REJECTED='receipt_rejected';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function receiptMime(bytes) {
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -31,7 +32,51 @@ export function receiptMime(bytes) {
       offset+=length;
     }
   }
-  throw new Error('Invalid receipt image');
+  if(bytes.length>=20&&ascii(bytes,0,4)==='RIFF'&&ascii(bytes,8,4)==='WEBP'&&validWebp(bytes,view,dimensions))return 'image/webp';
+  if(bytes.length>=32&&validPdf(bytes))return 'application/pdf';
+  throw new Error('Invalid receipt file');
+}
+const ascii=(bytes,at,length)=>String.fromCharCode(...bytes.subarray(at,at+length));
+// RIFF size must cover the file exactly and every chunk must fit, so trailing
+// or appended content is rejected. Animated WebP is not an accepted receipt.
+function validWebp(bytes,view,dimensions) {
+  if(view.getUint32(4,true)+8!==bytes.length)return false;
+  let offset=12,first=true,extended=false,image=false;
+  while(offset+8<=bytes.length) {
+    const type=ascii(bytes,offset,4),length=view.getUint32(offset+4,true),data=offset+8;
+    if(data+length>bytes.length)return false;
+    if(first) {
+      if(type==='VP8X') {
+        if(length!==10||(bytes[data]&0x02)!==0)return false;
+        const w=1+(bytes[data+4]|bytes[data+5]<<8|bytes[data+6]<<16),h=1+(bytes[data+7]|bytes[data+8]<<8|bytes[data+9]<<16);
+        if(!dimensions(w,h))return false;
+        extended=true;
+      } else if(!['VP8 ','VP8L'].includes(type))return false;
+      first=false;
+    } else if(type==='VP8X'||type==='ANIM'||type==='ANMF'||(!extended&&image))return false;
+    if(type==='VP8 ') {
+      if(image||length<10||(bytes[data]&1)!==0||bytes[data+3]!==0x9d||bytes[data+4]!==0x01||bytes[data+5]!==0x2a
+        ||!dimensions(view.getUint16(data+6,true)&0x3fff,view.getUint16(data+8,true)&0x3fff))return false;
+      image=true;
+    } else if(type==='VP8L') {
+      if(image||length<5||bytes[data]!==0x2f)return false;
+      const bits=view.getUint32(data+1,true);
+      if(!dimensions((bits&0x3fff)+1,((bits>>>14)&0x3fff)+1))return false;
+      image=true;
+    }
+    offset=data+length+(length&1);
+  }
+  return image&&offset===bytes.length;
+}
+// Header version plus a final startxref/%%EOF trailer whose offset lies inside
+// the file: truncated uploads fail. No content scan is done; PDFs are only
+// opened by an external app the user chooses (ADR 0020).
+function validPdf(bytes) {
+  const head=ascii(bytes,0,8);
+  if(!/^%PDF-[12]\.\d$/.test(head))return false;
+  const tail=ascii(bytes,Math.max(0,bytes.length-1024),1024);
+  const trailer=/startxref\s+(\d+)\s+%%EOF[\r\n \t]*$/.exec(tail);
+  return trailer!==null&&Number(trailer[1])<bytes.length;
 }
 async function digest(bytes) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
@@ -79,7 +124,12 @@ export function createReceiptHandler({url,anonKey,serviceKey,fetcher=fetch}) {
           if(body.mime_type!==mime)throw new Error('MIME mismatch');
           hash=await digest(bytes);
         }
-      } catch {return json(400,{error:'Choose a PNG or JPEG up to 4 MiB and 4096 pixels per side.'});}
+      } catch {
+        // Only this pre-reservation validation failure carries the marker: no
+        // intent was reserved and nothing was written, so the client may report
+        // a rejection. Every other failure stays an unknown outcome.
+        return json(400,{error:'Choose a PNG, JPEG, WebP or PDF up to 4 MiB; images up to 4096 pixels per side.',code:RECEIPT_REJECTED});
+      }
       if(body.action==='delete') {
         const receipt=await rpc('delete_expense_receipt',{p_receipt_id:body.receipt_id});
         if(receipt.state!=='deleted') {

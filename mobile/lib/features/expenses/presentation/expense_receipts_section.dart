@@ -1,8 +1,12 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
+import '../../../core/operations/export_sharing.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
 import '../../authentication/state/authentication_providers.dart';
 import '../data/receipts_repository.dart';
+import 'session_bound_dialog.dart';
 
 class ExpenseReceiptsSection extends ConsumerStatefulWidget {
   const ExpenseReceiptsSection({required this.expenseId, super.key});
@@ -18,7 +22,7 @@ class _ExpenseReceiptsSectionState
   ReceiptUpload? _pending;
   Uint8List? _image;
   bool _busy = false, _loading = true;
-  String? _message;
+  String? _message, _notice;
   int _generation = 0;
   @override
   void initState() {
@@ -71,17 +75,39 @@ class _ExpenseReceiptsSectionState
     }
   }
 
-  Future<void> _upload({bool retry = false}) async {
-    if (_busy) return;
+  /// Whether [built], the session an opener was rendered in, is still current.
+  /// A tap delivered after a change but before the redraw, including A to B
+  /// to A, is refused.
+  bool _builtIn(Object? built) =>
+      ref.read(authenticationControllerProvider).isCurrentSession(built);
+
+  Future<void> _upload(Object? built, {bool retry = false}) async {
+    if (_busy || !_builtIn(built)) return;
     final account = ref.read(authenticationControllerProvider).state.user?.id;
     final generation = _generation;
     if (account == null) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
     try {
       if (!retry) {
         final file = await ref.read(receiptPickerProvider)();
         if (!_current(generation, account) || file == null) return;
-        final selected = await ReceiptUpload.read(file);
+        final ReceiptUpload selected;
+        try {
+          selected = await ReceiptUpload.read(file);
+        } on FormatException catch (error) {
+          // The local file was refused before any network call: a notice,
+          // like a first-attempt rejection, and no selection is kept.
+          if (_current(generation, account)) {
+            setState(() {
+              _pending = null;
+              _notice = error.message;
+            });
+          }
+          return;
+        }
         if (!_current(generation, account)) return;
         _pending = selected;
       }
@@ -95,35 +121,82 @@ class _ExpenseReceiptsSectionState
       await _load();
     } catch (error) {
       if (_current(generation, account)) {
-        setState(
-          () => _message = error is FormatException
-              ? error.message.toString()
-              : 'Upload outcome is unknown. Refresh or retry the same selected file. No expense was posted.',
-        );
+        setState(() {
+          if (error is ReceiptRejectedException && !retry) {
+            // Nothing was reserved by this attempt, so displayed state is not
+            // stale: a notice, which leaves Attach, View and Delete enabled.
+            _pending = null;
+            _notice =
+                'This file can\'t be attached. Choose a PNG, JPEG, WebP or PDF up to 4 MiB.';
+          } else if (error is ReceiptRejectedException) {
+            // A retry keeps the selection: an earlier attempt with this ID
+            // may have been stored.
+            _message =
+                'This file can\'t be attached. An earlier attempt may still have been stored; refresh to check.';
+          } else {
+            // Includes a FormatException from the upload call, such as an
+            // unparsable reply to a 2xx response.
+            _message =
+                'Upload outcome is unknown. Refresh or retry the same selected file. No expense was posted.';
+          }
+        });
       }
     } finally {
       if (_current(generation, account)) setState(() => _busy = false);
     }
   }
 
-  Future<void> _view(ExpenseReceipt receipt) async {
+  Future<void> _view(ExpenseReceipt receipt, Object? built) async {
+    if (!_builtIn(built)) return;
     final account = ref.read(authenticationControllerProvider).state.user?.id;
     final generation = _generation;
+    // A same-account session change keeps the user ID and generation, so the
+    // handoff also requires the session the opener was built in.
+    bool live() => _current(generation, account) && _builtIn(built);
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box == null || !box.hasSize
+        ? Rect.zero
+        : box.localToGlobal(Offset.zero) & box.size;
     setState(() => _busy = true);
     try {
       final bytes = await ref
           .read(receiptsRepositoryProvider)
           .download(receipt);
-      if (!_current(generation, account)) return;
+      if (!live()) return;
       if (bytes.length > maxReceiptBytes) {
         throw const FormatException('Receipt exceeds the supported limit.');
       }
+      if (receipt.mime == pdfReceiptMime) {
+        if (account == null || !hasPdfHeader(bytes)) {
+          throw const FormatException('Receipt is not a supported PDF.');
+        }
+        setState(() {
+          _clearImage();
+          _notice = null;
+        });
+        final status = await ref
+            .read(exportSharingProvider)
+            .shareFile(
+              accountId: account,
+              kind: 'receipt',
+              extension: 'pdf',
+              mimeType: pdfReceiptMime,
+              bytes: bytes,
+              title: 'OweLoop receipt',
+              origin: origin,
+              isCurrent: live,
+            );
+        if (!live()) return;
+        setState(() => _notice = _handoffNotice(status));
+        return;
+      }
       setState(() {
         _clearImage();
+        _notice = null;
         _image = bytes;
       });
     } catch (_) {
-      if (_current(generation, account)) {
+      if (live()) {
         setState(
           () => _message =
               'Receipt could not be opened. Refresh to check current access.',
@@ -134,11 +207,13 @@ class _ExpenseReceiptsSectionState
     }
   }
 
-  Future<void> _delete(ExpenseReceipt receipt) async {
+  Future<void> _delete(ExpenseReceipt receipt, Object? built) async {
+    if (!_builtIn(built)) return;
     final account = ref.read(authenticationControllerProvider).state.user?.id;
     final generation = _generation;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: ref.read(authenticationControllerProvider),
       builder: (dialog) => AlertDialog(
         title: const Text('Delete this receipt?'),
         content: const Text(
@@ -146,11 +221,11 @@ class _ExpenseReceiptsSectionState
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
+            onPressed: () => popDialog(dialog, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
+            onPressed: () => popDialog(dialog, true),
             child: const Text('Delete receipt'),
           ),
         ],
@@ -194,6 +269,7 @@ class _ExpenseReceiptsSectionState
             _pending = null;
             _snapshot = null;
             _message = null;
+            _notice = null;
             _busy = false;
             _loading = false;
           });
@@ -202,17 +278,23 @@ class _ExpenseReceiptsSectionState
       },
     );
     final disabled = _loading || _busy;
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 24),
         Text('Private receipts', style: Theme.of(context).textTheme.titleLarge),
         const Text(
-          'PNG/JPEG, up to 4 MiB and 4096 pixels per side. Shared group members can read ready receipts. Voiding retains them; deletion keeps an audit event.',
+          'PNG, JPEG or WebP images up to 4096 pixels per side, or PDF; up to 4 MiB. Shared group members can read ready receipts. PDFs open in another app you choose. Voiding retains them; deletion keeps an audit event.',
         ),
         if (disabled) const LinearProgressIndicator(),
         if (_message != null)
           Semantics(liveRegion: true, child: Text(_message!)),
+        if (_notice != null) Semantics(liveRegion: true, child: Text(_notice!)),
         Wrap(
           children: [
             TextButton(
@@ -223,12 +305,12 @@ class _ExpenseReceiptsSectionState
               TextButton(
                 onPressed: disabled || _message != null
                     ? null
-                    : () => _upload(),
-                child: const Text('Attach receipt image'),
+                    : () => _upload(built),
+                child: const Text('Attach receipt'),
               ),
             if (_pending != null)
               TextButton(
-                onPressed: disabled ? null : () => _upload(retry: true),
+                onPressed: disabled ? null : () => _upload(built, retry: true),
                 child: const Text('Retry same upload'),
               ),
             if (_pending != null)
@@ -254,14 +336,18 @@ class _ExpenseReceiptsSectionState
                     TextButton(
                       onPressed: disabled || _message != null
                           ? null
-                          : () => _view(entry.value),
-                      child: Text('View receipt ${entry.key + 1}'),
+                          : () => _view(entry.value, built),
+                      child: Text(
+                        entry.value.mime == pdfReceiptMime
+                            ? 'Open PDF receipt ${entry.key + 1}'
+                            : 'View receipt ${entry.key + 1}',
+                      ),
                     ),
                   if (entry.value.canDelete)
                     TextButton(
                       onPressed: disabled || _message != null
                           ? null
-                          : () => _delete(entry.value),
+                          : () => _delete(entry.value, built),
                       child: Text(
                         entry.value.state == 'deleting'
                             ? 'Retry deletion'
@@ -289,3 +375,11 @@ class _ExpenseReceiptsSectionState
     );
   }
 }
+
+String _handoffNotice(ShareResultStatus status) => switch (status) {
+  ShareResultStatus.success =>
+    'PDF handed to another app. That app controls its own copy.',
+  ShareResultStatus.dismissed => 'PDF opening cancelled. The copy was removed.',
+  ShareResultStatus.unavailable =>
+    'The other app did not report an outcome. Check it before opening again.',
+};
