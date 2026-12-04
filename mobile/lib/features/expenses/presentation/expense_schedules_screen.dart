@@ -8,6 +8,7 @@ import '../../authentication/state/authentication_controller.dart';
 import '../../authentication/state/authentication_providers.dart';
 import '../data/expense_schedules_repository.dart';
 import '../domain/expense_schedule.dart';
+import 'session_bound_dialog.dart';
 
 class ExpenseSchedulesScreen extends ConsumerStatefulWidget {
   const ExpenseSchedulesScreen({required this.groupId, super.key});
@@ -103,6 +104,9 @@ class _ExpenseSchedulesScreenState
     }
   }
 
+  bool _builtIn(Object? session) =>
+      ref.read(authenticationControllerProvider).isCurrentSession(session);
+
   @override
   Widget build(BuildContext context) {
     ref.listen(
@@ -123,6 +127,13 @@ class _ExpenseSchedulesScreenState
       },
     );
     final disabled = _loading || _busy || _error != null;
+    // The session this screen was built in. An opener tap delivered after a
+    // change, including A to B to A, is refused.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text('Recurring drafts'),
@@ -181,6 +192,7 @@ class _ExpenseSchedulesScreenState
                                     final auth = ref.read(
                                       authenticationControllerProvider,
                                     );
+                                    if (!_builtIn(built)) return;
                                     final session = auth.authenticatedSession;
                                     final config =
                                         await showScheduleConfiguration(
@@ -206,6 +218,7 @@ class _ExpenseSchedulesScreenState
                                     final auth = ref.read(
                                       authenticationControllerProvider,
                                     );
+                                    if (!_builtIn(built)) return;
                                     final session = auth.authenticatedSession;
                                     final confirmed =
                                         await showAuthenticatedDialog<bool>(
@@ -220,17 +233,15 @@ class _ExpenseSchedulesScreenState
                                             ),
                                             actions: [
                                               TextButton(
-                                                onPressed: () => Navigator.pop(
-                                                  dialog,
-                                                  false,
-                                                ),
+                                                onPressed: () =>
+                                                    popDialog(dialog, false),
                                                 child: const Text(
                                                   'Keep schedule',
                                                 ),
                                               ),
                                               FilledButton(
                                                 onPressed: () =>
-                                                    Navigator.pop(dialog, true),
+                                                    popDialog(dialog, true),
                                                 child: const Text(
                                                   'Cancel schedule',
                                                 ),
@@ -282,9 +293,10 @@ class _ExpenseSchedulesScreenState
                             onPressed: disabled
                                 ? null
                                 : () async {
+                                    if (!_builtIn(built)) return;
                                     await context.push(
                                       AppRoutes.newExpensePath(widget.groupId),
-                                      extra: occurrence,
+                                      extra: bindToSession(ref, occurrence),
                                     );
                                     if (mounted) await _load();
                                   },
@@ -298,6 +310,7 @@ class _ExpenseSchedulesScreenState
                                     final auth = ref.read(
                                       authenticationControllerProvider,
                                     );
+                                    if (!_builtIn(built)) return;
                                     final session = auth.authenticatedSession;
                                     final confirmed =
                                         await showAuthenticatedDialog<bool>(
@@ -312,15 +325,13 @@ class _ExpenseSchedulesScreenState
                                             ),
                                             actions: [
                                               TextButton(
-                                                onPressed: () => Navigator.pop(
-                                                  dialog,
-                                                  false,
-                                                ),
+                                                onPressed: () =>
+                                                    popDialog(dialog, false),
                                                 child: const Text('Back'),
                                               ),
                                               FilledButton(
                                                 onPressed: () =>
-                                                    Navigator.pop(dialog, true),
+                                                    popDialog(dialog, true),
                                                 child: const Text(
                                                   'Skip occurrence',
                                                 ),
@@ -340,12 +351,15 @@ class _ExpenseSchedulesScreenState
                           ),
                         if (occurrence.expenseId != null)
                           TextButton(
-                            onPressed: () => context.push(
-                              AppRoutes.expenseDetailPath(
-                                widget.groupId,
-                                occurrence.expenseId!,
-                              ),
-                            ),
+                            onPressed: () {
+                              if (!_builtIn(built)) return;
+                              context.push(
+                                AppRoutes.expenseDetailPath(
+                                  widget.groupId,
+                                  occurrence.expenseId!,
+                                ),
+                              );
+                            },
                             child: const Text('View confirmed expense'),
                           ),
                       ],
@@ -449,13 +463,13 @@ Future<Map<String, dynamic>?> showScheduleConfiguration(
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialog),
+            onPressed: () => popDialog(dialog),
             child: const Text('Back'),
           ),
           FilledButton(
             onPressed: () {
               if (form.currentState!.validate()) {
-                Navigator.pop(dialog, {
+                popDialog(dialog, {
                   'p_name': name.trim(),
                   'p_cadence': cadence,
                   'p_anchor_date': date.trim(),

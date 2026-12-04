@@ -21,6 +21,7 @@ import '../domain/expense_template.dart';
 import '../domain/expense_draft_review.dart';
 import '../domain/expense_schedule.dart';
 import '../data/expense_templates_repository.dart';
+import 'session_bound_dialog.dart';
 
 class AddExpenseScreen extends ConsumerStatefulWidget {
   const AddExpenseScreen({
@@ -52,7 +53,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   SplitMethod _splitMethod = SplitMethod.equal;
   DateTime _occurredOn = DateTime.now();
   bool _multiplePayers = false;
-  bool _hasInitializedMembers = false;
+  bool _hasInitializedMembers = false, _closed = false, _stale = false;
   String? _payerMessage;
   String? _splitMessage;
   String? _operationId;
@@ -88,13 +89,13 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+            onPressed: () => popDialog(dialogContext),
             child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () {
               if (form.currentState!.validate()) {
-                Navigator.pop(dialogContext, name.trim());
+                popDialog(dialogContext, name.trim());
               }
             },
             child: const Text('Save template'),
@@ -202,9 +203,9 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   }
 
   Future<void> _draftAction(String action) async {
+    if (_closed) return;
     if (action.startsWith('template')) {
-      await _saveTemplate(update: action == 'template_update');
-      return;
+      return _saveTemplate(update: action == 'template_update');
     }
 
     final accountId = ref.read(authenticationControllerProvider).state.user?.id;
@@ -221,11 +222,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         await store.delete(accountId, widget.groupId);
       } else {
         final fields = await store.read(accountId, widget.groupId);
-        if (!mounted ||
-            ref.read(authenticationControllerProvider).state.user?.id !=
-                accountId) {
-          return;
-        }
+        if (!mounted || _closed) return;
         if (fields == null) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -238,9 +235,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         }
         setState(() => _applyFields(fields, members, restoreDate: true));
       }
-      if (mounted &&
-          ref.read(authenticationControllerProvider).state.user?.id ==
-              accountId) {
+      if (mounted && !_closed) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -254,7 +249,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
         );
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && !_closed) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -269,6 +264,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
   @override
   void initState() {
     super.initState();
+    final extra = widget.occurrence ?? widget.template ?? widget.draft;
+    if (_closed = _stale = closeIfStaleRouteExtra(this, extra)) return;
     if (widget.occurrence != null) {
       _occurredOn = DateTime.parse(widget.occurrence!.dueDate);
     }
@@ -530,6 +527,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
     required AppGroup group,
     required Set<String> participantIds,
   }) async {
+    if (_closed) return;
     final isFormValid = _formKey.currentState?.validate() ?? false;
     if (participantIds.isEmpty) {
       setState(() => _splitMessage = 'Select at least one participant.');
@@ -578,7 +576,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             participantMemberIds: participantIds.toList(),
           ),
         );
-    if (expense != null && mounted) {
+    if (expense != null && mounted && !_closed) {
       await ref
           .read(
             groupDataRefreshCoordinatorProvider((
@@ -587,7 +585,7 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
             )),
           )
           .refresh();
-      if (mounted) {
+      if (mounted && !_closed) {
         context.go(AppRoutes.expenseDetailPath(group.id, expense.id));
       }
     }
@@ -595,6 +593,8 @@ class _AddExpenseScreenState extends ConsumerState<AddExpenseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_stale) return const Scaffold();
+    closeOnSessionChange(ref, context, () => _closed = true);
     final groupState = ref
         .watch(groupDetailControllerProvider(widget.groupId))
         .state;
