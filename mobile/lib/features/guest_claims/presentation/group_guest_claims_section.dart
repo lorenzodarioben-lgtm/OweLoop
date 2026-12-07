@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../state/guest_claims_providers.dart';
 import '../state/guest_claims_state.dart';
 
@@ -12,11 +15,15 @@ class GroupGuestClaimsSection extends ConsumerWidget {
   Future<void> _revoke(
     BuildContext context,
     WidgetRef ref,
+    Object? built,
     String claimRequestId,
     String guestDisplayName,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(built)) return;
+    final confirmed = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Revoke claim request?'),
         content: Text(
@@ -24,17 +31,19 @@ class GroupGuestClaimsSection extends ConsumerWidget {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => popDialog(dialogContext, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => popDialog(dialogContext, true),
             child: const Text('Revoke request'),
           ),
         ],
       ),
     );
-    if (confirmed == true && context.mounted) {
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    if (confirmed == true && context.mounted && auth.isCurrentSession(built)) {
       await ref
           .read(groupGuestClaimsControllerProvider(groupId))
           .revoke(claimRequestId);
@@ -45,6 +54,13 @@ class GroupGuestClaimsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(groupGuestClaimsControllerProvider(groupId)).state;
     final controller = ref.read(groupGuestClaimsControllerProvider(groupId));
+    // The session this section was built in. A tap delivered after a change,
+    // before the next frame rebuilds it, opens nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     final localizations = MaterialLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -110,6 +126,7 @@ class GroupGuestClaimsSection extends ConsumerWidget {
                     : () => _revoke(
                         context,
                         ref,
+                        built,
                         claimRequest.id,
                         claimRequest.guestDisplayName,
                       ),

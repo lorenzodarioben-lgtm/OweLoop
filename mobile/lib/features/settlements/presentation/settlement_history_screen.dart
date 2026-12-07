@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../groups/state/groups_providers.dart';
 import '../../balances/state/balances_providers.dart';
+import '../domain/settlement_models.dart';
+import '../state/settlements_controller.dart';
 import '../state/settlements_providers.dart';
 import '../state/settlements_state.dart';
 import '../../../core/operations/history_page.dart';
@@ -28,6 +33,13 @@ class SettlementHistoryScreen extends ConsumerWidget {
         .state;
     final controller = ref.read(
       allSettlementHistoryControllerProvider(request),
+    );
+    // The session this page was built in. A tap delivered after a change,
+    // before the next frame rebuilds the page, opens nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Settlement history')),
@@ -89,69 +101,21 @@ class SettlementHistoryScreen extends ConsumerWidget {
                             '${settlement.amount.formatted}\n${MaterialLocalizations.of(context).formatMediumDate(settlement.settledAt.toLocal())}${settlement.isVoided ? ' · Voided' : ''}',
                           ),
                           isThreeLine: true,
-                          onTap: () => showDialog<void>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('Settlement details'),
-                              content: SelectableText(
-                                '${settlement.statement}\n${settlement.amount.formatted}\n${settlement.settledAt.toLocal()}\n${settlement.isVoided ? 'Voided' : 'Recorded external payment'}\nReference: ${settlement.id}',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const Text('Close'),
-                                ),
-                              ],
-                            ),
-                          ),
+                          onTap: () =>
+                              _showDetails(context, ref, built, settlement),
                           trailing: settlement.isVoided || group.isArchived
                               ? null
                               : TextButton(
                                   onPressed: state.voidingSettlementId != null
                                       ? null
-                                      : () async {
-                                          final confirmed = await showDialog<bool>(
-                                            context: context,
-                                            builder: (context) => AlertDialog(
-                                              title: const Text(
-                                                'Void settlement?',
-                                              ),
-                                              content: const Text(
-                                                'The original record stays in history; its balance effect is removed.',
-                                              ),
-                                              actions: [
-                                                TextButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        context,
-                                                        false,
-                                                      ),
-                                                  child: const Text('Cancel'),
-                                                ),
-                                                FilledButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        context,
-                                                        true,
-                                                      ),
-                                                  child: const Text('Void'),
-                                                ),
-                                              ],
-                                            ),
-                                          );
-                                          if (confirmed == true &&
-                                              await controller.voidSettlement(
-                                                settlement.id,
-                                              )) {
-                                            await ref
-                                                .read(
-                                                  groupBalancesControllerProvider(
-                                                    request,
-                                                  ),
-                                                )
-                                                .refresh();
-                                          }
-                                        },
+                                      : () => _confirmVoid(
+                                          context,
+                                          ref,
+                                          built,
+                                          controller,
+                                          settlement,
+                                          request,
+                                        ),
                                   child: const Text('Void'),
                                 ),
                         );
@@ -162,6 +126,75 @@ class SettlementHistoryScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// Shows [settlement], read-only, while the session [built] lasts.
+  Future<void> _showDetails(
+    BuildContext context,
+    WidgetRef ref,
+    Object? built,
+    SettlementRecord settlement,
+  ) async {
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(built)) return;
+    await showAuthenticatedDialog<void>(
+      context: context,
+      auth: auth,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Settlement details'),
+        content: SelectableText(
+          '${settlement.statement}\n${settlement.amount.formatted}\n${settlement.settledAt.toLocal()}\n${settlement.isVoided ? 'Voided' : 'Recorded external payment'}\nReference: ${settlement.id}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => popDialog<void>(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Asks to void [settlement] in the session [built]. The dialog closes
+  /// when that session ends, and a confirm that arrives after a change,
+  /// including a return to the same account, voids nothing.
+  Future<void> _confirmVoid(
+    BuildContext context,
+    WidgetRef ref,
+    Object? built,
+    SettlementHistoryController controller,
+    SettlementRecord settlement,
+    ({String groupId, String currencyCode}) request,
+  ) async {
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(built)) return;
+    final confirmed = await showAuthenticatedDialog<bool>(
+      context: context,
+      auth: auth,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Void settlement?'),
+        content: const Text(
+          'The original record stays in history; its balance effect is removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => popDialog(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => popDialog(dialogContext, true),
+            child: const Text('Void'),
+          ),
+        ],
+      ),
+    );
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    if (confirmed != true || !auth.isCurrentSession(built)) return;
+    if (await controller.voidSettlement(settlement.id) &&
+        auth.isCurrentSession(built)) {
+      await ref.read(groupBalancesControllerProvider(request)).refresh();
+    }
   }
 }
 

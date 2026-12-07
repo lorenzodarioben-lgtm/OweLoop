@@ -12,11 +12,15 @@ class ExpenseSchedule {
       cancelled = row['cancelled_at'] != null,
       canEdit = row['can_edit'] as bool,
       revision = row['revision'] as int,
-      nextDate = row['next_due_date'] as String?;
+      nextDate = row['next_due_date'] as String?,
+      endDate = row['end_date'] as String?;
   final String id, name, templateName, cadence, anchorDate, timezone;
   final bool enabled, cancelled, canEdit;
   final int revision;
   final String? nextDate;
+
+  /// Last calendar date that can become due, inclusive. Null is open-ended.
+  final String? endDate;
 }
 
 class ExpenseOccurrence {
@@ -63,4 +67,24 @@ String? calendarDateError(String? value) {
     return 'Enter a calendar date from 2000 through 2100.';
   }
   return null;
+}
+
+/// An empty end date means open-ended. Otherwise it must be a valid calendar
+/// date on or after [anchorDate]; the server enforces the same bound.
+String? scheduleEndDateError(String? value, String? anchorDate) {
+  final text = value?.trim() ?? '';
+  if (text.isEmpty) return null;
+  final error = calendarDateError(text);
+  if (error != null) return error;
+  final anchor = anchorDate?.trim() ?? '';
+  if (calendarDateError(anchor) == null && text.compareTo(anchor) < 0) {
+    return 'End date must be on or after the anchor date.';
+  }
+  return null;
+}
+
+/// The value sent as `p_end_date`: null for an empty (open-ended) entry.
+String? scheduleEndDateValue(String? value) {
+  final text = value?.trim() ?? '';
+  return text.isEmpty ? null : text;
 }

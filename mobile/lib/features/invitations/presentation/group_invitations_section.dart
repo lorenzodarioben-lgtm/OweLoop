@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../domain/invitation_models.dart';
 import '../state/invitations_providers.dart';
 import '../state/invitations_state.dart';
@@ -21,6 +24,14 @@ class _GroupInvitationsSectionState
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
 
+  /// The session this section was last built in.
+  Object? _built;
+
+  /// Whether [_built] is still current. A tap delivered after a change,
+  /// before the next frame rebuilds the section, is refused.
+  bool _builtSessionIsCurrent() =>
+      ref.read(authenticationControllerProvider).isCurrentSession(_built);
+
   @override
   void dispose() {
     _emailController.dispose();
@@ -28,6 +39,7 @@ class _GroupInvitationsSectionState
   }
 
   Future<void> _create() async {
+    if (!_builtSessionIsCurrent()) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final created = await ref
         .read(groupInvitationsControllerProvider(widget.groupId))
@@ -38,24 +50,30 @@ class _GroupInvitationsSectionState
   }
 
   Future<void> _revoke(String invitationId, String email) async {
-    final confirmed = await showDialog<bool>(
+    if (!_builtSessionIsCurrent()) return;
+    final auth = ref.read(authenticationControllerProvider);
+    final session = auth.authenticatedSession;
+    final confirmed = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Revoke invitation?'),
         content: Text('This will remove the pending invitation for $email.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => popDialog(dialogContext, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => popDialog(dialogContext, true),
             child: const Text('Revoke invitation'),
           ),
         ],
       ),
     );
-    if (confirmed == true && mounted) {
+    // showAuthenticatedDialog already yields null after a change; this
+    // recheck is kept as defence in depth.
+    if (confirmed == true && mounted && auth.isCurrentSession(session)) {
       await ref
           .read(groupInvitationsControllerProvider(widget.groupId))
           .revoke(invitationId);
@@ -71,6 +89,11 @@ class _GroupInvitationsSectionState
       groupInvitationsControllerProvider(widget.groupId),
     );
     final localizations = MaterialLocalizations.of(context);
+    _built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

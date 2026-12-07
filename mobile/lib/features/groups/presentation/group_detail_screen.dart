@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
+import '../../authentication/presentation/authenticated_dialog.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../balances/presentation/group_balance_section.dart';
 import '../../expenses/presentation/expense_history_section.dart';
 import '../../repayments/presentation/repayment_suggestions_section.dart';
@@ -99,6 +102,13 @@ class _GroupDetailContent extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(groupDetailControllerProvider(groupId));
+    // The session this content was built in. A tap delivered after a change,
+    // before the next frame rebuilds it, opens nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     final refreshCoordinator = ref.watch(
       groupDataRefreshCoordinatorProvider((
         groupId: groupId,
@@ -124,9 +134,14 @@ class _GroupDetailContent extends ConsumerWidget {
                   onAddGuest:
                       group.currentUserRole.canAddGuests && !group.isArchived
                       ? () {
+                          final auth = ref.read(
+                            authenticationControllerProvider,
+                          );
+                          if (!auth.isCurrentSession(built)) return;
                           controller.clearError();
-                          showDialog<void>(
+                          showAuthenticatedDialog<void>(
                             context: context,
+                            auth: auth,
                             builder: (_) => AddGuestDialog(groupId: groupId),
                           );
                         }
@@ -142,31 +157,42 @@ class _GroupDetailContent extends ConsumerWidget {
                     group.currentUserRole != GroupRole.owner)
                   TextButton(
                     onPressed: () async {
-                      final confirmed = await showDialog<bool>(
+                      final auth = ref.read(authenticationControllerProvider);
+                      if (!auth.isCurrentSession(built)) return;
+                      final confirmed = await showAuthenticatedDialog<bool>(
                         context: context,
-                        builder: (context) => AlertDialog(
+                        auth: auth,
+                        builder: (dialogContext) => AlertDialog(
                           title: const Text('Leave group?'),
                           content: const Text(
                             'You must settle your balance first. Shared history is preserved; an administrator must invite you again to regain access.',
                           ),
                           actions: [
                             TextButton(
-                              onPressed: () => Navigator.pop(context, false),
+                              onPressed: () => popDialog(dialogContext, false),
                               child: const Text('Cancel'),
                             ),
                             FilledButton(
-                              onPressed: () => Navigator.pop(context, true),
+                              onPressed: () => popDialog(dialogContext, true),
                               child: const Text('Leave group'),
                             ),
                           ],
                         ),
                       );
-                      if (confirmed != true) return;
+                      // showAuthenticatedDialog already yields null after a
+                      // change; this recheck is kept as defence in depth.
+                      if (confirmed != true || !auth.isCurrentSession(built)) {
+                        return;
+                      }
                       final left = await controller.leave();
-                      if (!context.mounted) return;
+                      if (!context.mounted || !auth.isCurrentSession(built)) {
+                        return;
+                      }
                       if (left) {
                         await ref.read(groupsControllerProvider).refresh();
-                        if (context.mounted) context.go(AppRoutes.home);
+                        if (context.mounted && auth.isCurrentSession(built)) {
+                          context.go(AppRoutes.home);
+                        }
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(

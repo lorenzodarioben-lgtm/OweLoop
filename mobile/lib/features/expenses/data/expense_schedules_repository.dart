@@ -63,7 +63,12 @@ class SupabaseExpenseSchedulesRepository implements ExpenseSchedulesRepository {
   ) async {
     await client.rpc(
       'create_expense_schedule',
-      params: {'p_template_id': templateId, ...configuration},
+      // p_end_date is always sent so the end-date-aware function is called.
+      params: {
+        'p_template_id': templateId,
+        'p_end_date': null,
+        ...configuration,
+      },
     );
   }
 
@@ -79,6 +84,8 @@ class SupabaseExpenseSchedulesRepository implements ExpenseSchedulesRepository {
         'p_schedule_id': schedule.id,
         'p_expected_revision': schedule.revision,
         'p_cancel': cancel,
+        // Kept unless the configuration sets it; null clears it.
+        'p_end_date': schedule.endDate,
         ...configuration,
       },
     );
