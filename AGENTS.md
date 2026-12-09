@@ -126,8 +126,8 @@ also supports this helper on macOS/Linux). See [testing](docs/testing.md).
 ## Collaboration rules
 
 - Complete one task per branch where practical.
-- New contributions branch from `codex/functional-completion` while PR #8 remains
-  unmerged; target that branch in the PR, then retarget after baseline merge.
+- New contributions branch from `master` (`upstream/master` in a fork) and
+  target `master` in the PR.
   Follow [CONTRIBUTING.md](CONTRIBUTING.md) for collaborator and fork commands.
 - Avoid editing the same files simultaneously with another contributor.
 - Use GitHub issues or clearly documented tasks to define work.
