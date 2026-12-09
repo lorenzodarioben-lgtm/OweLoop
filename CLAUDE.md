@@ -20,8 +20,8 @@ helper with `pwsh -File scripts/check-local.ps1 -SkipInstall -DartIntegration`.
 See [testing levels](docs/testing.md) for prerequisites, commands and unavailable
 platform checks. Stop the app backend with `npm run dev:stop`.
 
-Future changes use an independent branch from `codex/functional-completion`
-while PR #8 is unmerged; never merge or deploy without explicit owner authorization.
+Future changes use an independent branch from `master`;
+never merge or deploy without explicit owner authorization.
 Update HANDOFF.md after significant work. Preserve integer money, deterministic
 allocations, immutable durable member history, guarded authorization and same-ID
 unknown-outcome recovery. No service role in Flutter. No historical migration edits.
