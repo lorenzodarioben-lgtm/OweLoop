@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-28
+- Amended by: [0020](0020-receipt-pdf-webp.md) (WebP and PDF receipts)
 
 Receipt support is an explicit configured capability. Ordinary app builds hide
 it until `--dart-define=OWELOOP_RECEIPTS_ENABLED=true`; the local setup must opt

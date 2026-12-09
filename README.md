@@ -1,8 +1,7 @@
 # OweLoop
 
-**New developer: open [START_HERE.md](START_HERE.md).** Use `master` once
-[PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8) is merged. While
-it is open, use `codex/functional-completion` for the functional baseline.
+**New developer: open [START_HERE.md](START_HERE.md)** for setup and the
+development baseline (`master`).
 Claude Code reads [CLAUDE.md](CLAUDE.md), which imports the shared [agent rules](AGENTS.md).
 
 OweLoop is a mobile app for recording shared expenses clearly, without limits or opaque balances. It is being built for students, roommates, couples, and group travellers who need an understandable record of who paid, who owes, and why.
@@ -108,9 +107,9 @@ single-snapshot ledger exports, private CSV/JSON file sharing, reusable expense
 templates, a private activity inbox and device-scoped currency/cleanup settings.
 Templates require explicit review and posting; no scheduler moves money.
 
-Continue from [START_HERE.md](START_HERE.md), [HANDOFF.md](HANDOFF.md), the
-[functional completion report](docs/FUNCTIONAL_COMPLETION_REPORT.md), and
-[reproducible testing](docs/testing.md). The
+Continue from [START_HERE.md](START_HERE.md), [HANDOFF.md](HANDOFF.md) and
+[reproducible testing](docs/testing.md). The functional completion report is in
+Git history (`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`). The
 [design handoff](docs/DESIGN_HANDOFF.md) documents functional contracts without
 prescribing a visual style. Hosted deletion deployment and physical-device
 validation remain release gates; code and local tests are not deployment claims.

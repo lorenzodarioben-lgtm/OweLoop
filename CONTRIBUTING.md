@@ -8,9 +8,8 @@ check it with `git var GIT_AUTHOR_IDENT`. Never copy another contributor's ident
 
 ## Choose the correct base
 
-Use `master` once PR #8 is merged. If PR #8 is still open, substitute
-`codex/functional-completion` for `master` in the commands below. Keep changes
-on a topic branch. Retarget existing stacked PRs deliberately and resolve
+Branch from `master`: `origin/master` in a direct clone, `upstream/master` in a
+fork, as in the commands below. Keep changes on a topic branch. Retarget existing stacked PRs deliberately and resolve
 conflicts without discarding work. No force pushes, shared-history rewrites,
 AI authors or co-author trailers.
 
@@ -36,7 +35,7 @@ git switch -c test/native-draft-restart upstream/master
 
 On macOS/Linux set `githubLogin` with `read -r githubLogin` and use the same Git
 commands with shell variable expansion. A fresh clone of your fork also works;
-add the source as `upstream`, fetch it, then branch from its handover ref.
+add the source as `upstream`, fetch it, then branch from `upstream/master`.
 No collaborator permission or access token is created by these instructions.
 
 ## One focused change
@@ -82,7 +81,7 @@ git push -u origin test/native-draft-restart
 
 The commit example is a name for your completed work, not an instruction to make
 an empty or artificial commit. Use conventional messages and cohesive changes.
-Open a PR from your pushed branch or fork into the applicable baseline.
+Open a PR from your pushed branch or fork into `master`.
 With authenticated GitHub CLI, use:
 
 ```powershell

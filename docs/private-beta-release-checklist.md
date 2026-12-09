@@ -68,6 +68,8 @@ Complete and record every applicable item before distributing a build.
 ## Functional sprint evidence
 
 Local results and limitations are recorded in
-[the completion report](FUNCTIONAL_COMPLETION_REPORT.md). They do not check off
+the completion report (removed; see
+`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`) and later in
+[HANDOFF](../HANDOFF.md). They do not check off
 hosted setup, release-commit CI or device distribution. Release-specific items
 above intentionally remain unverified until an operator records their results.

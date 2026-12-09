@@ -1,18 +1,23 @@
 # Functional reference for the design phase
 
 When the receipt capability is enabled, expense detail includes Private receipts
-after the financial details/audit: explicit PNG/JPEG selection, ready/pending/
-deleting/deleted state, same-selection upload retry, authenticated in-app image
-view/close and confirmed authorized deletion. Cancellation sends nothing. Errors
-distinguish uncertain file outcomes from financial confirmation. Receipt limits
-and shared-member visibility are stated. Account changes clear selected/preview
+after the financial details/audit: explicit PNG/JPEG/WebP/PDF selection, ready/
+pending/deleting/deleted state, same-selection upload retry, authenticated in-app
+image view/close, PDF opened only through the system share sheet after an
+explicit tap, and confirmed authorized deletion. A file refused by the local
+check, or by the gateway on a first attempt, shows a notice and leaves Attach
+available. Cancellation sends nothing. Errors distinguish uncertain file
+outcomes from financial confirmation. Receipt limits and shared-member
+visibility are stated. Account changes clear selected/preview
 bytes and discard stale async results. This capability needs configured Storage
 and gateway; its enable flag is separate from ordinary builds.
 
 Sprint III adds `/groups/:groupId/schedules`, reachable as Recurring drafts from
-group details. Create schedule from a template; set name, cadence, calendar anchor
-and IANA zone. The list shows next dates, pinned template, enabled/cancelled state,
-edit/pause/cancel, paged due history, explicit skip and completed expense links.
+group details. Create schedule from a template; set name, cadence, calendar anchor,
+IANA zone and an optional inclusive end date (an edited end date must be today or
+later). The list shows next dates (none after an end date), the end date or
+"never", pinned template, enabled/cancelled state, edit/pause/cancel, paged due
+history, explicit skip and completed expense links.
 Review opens Add expense with due date/pinned fields and current-member filtering.
 It requires Post expense and cannot detach the occurrence through draft/template
 actions. Refresh failures identify stale data and disable mutations until retry.

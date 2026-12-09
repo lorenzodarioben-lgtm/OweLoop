@@ -10,9 +10,9 @@ provide the app; Supabase Auth/PostgreSQL provide the backend.
 
 [Repository](https://github.com/lorenzodarioben-lgtm/OweLoop) ·
 [PR #8](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/8).
-Use the default branch, `master`, once PR #8 is merged. While it is open,
-use `codex/functional-completion` as the baseline. Keep new work on its own
-branch and target the applicable baseline in your PR.
+PR #8 is merged, so the baseline is the default branch, `master`. Keep new
+work on its own branch and target `master` in your PR; fork users branch from
+`upstream/master` (see [CONTRIBUTING](CONTRIBUTING.md)).
 
 ## Fastest safe start: PowerShell
 
@@ -35,9 +35,6 @@ flutter doctor -v
 flutter devices
 flutter run
 ```
-
-If PR #8 is still open, run `git switch --track origin/codex/functional-completion`
-immediately after cloning, before installing dependencies.
 
 `dev:start` creates a separate, per-checkout **local** backend in ignored
 `.local-dev/`, applies migrations on first start and leaves it running. Host API
@@ -79,15 +76,20 @@ For optional receipt development on a **fresh checkout/configuration**, run
 `flutter run --dart-define=OWELOOP_RECEIPTS_ENABLED=true`. This enables only the
 generated local Storage/Edge services; existing config/env files are preserved.
 Use a separate checkout/port block if an existing local backend has other settings.
-PNG/JPEG receipt controls stay hidden in ordinary builds until that capability
-is deliberately enabled. [Receipt contract](docs/decisions/0016-private-receipt-gateway.md).
+Receipt controls (PNG/JPEG/WebP images shown in the app, PDFs opened through the
+system share sheet) stay hidden in ordinary builds until that capability is
+deliberately enabled. Receipt contracts:
+[0016](docs/decisions/0016-private-receipt-gateway.md) and
+[0020](docs/decisions/0020-receipt-pdf-webp.md).
 
 Sprint III extends this baseline with serialized financial recovery, actual
 Android draft restart/isolation evidence and review-only recurring drafts.
 Create a schedule from Expense templates, then open Recurring drafts from group
 details. Server-calendar daily/weekly/fortnightly/monthly discovery never posts
-automatically. Current migration/test counts and evidence are in
-[Sprint III](docs/SPRINT_III_REPORT.md) and [HANDOFF](HANDOFF.md).
+automatically; a schedule can take an optional inclusive end date
+([ADR 0019](docs/decisions/0019-recurrence-end-dates.md)). Current
+migration/test counts and evidence are in [HANDOFF](HANDOFF.md); the Sprint III
+report is in Git history (`git show a939b8b:docs/SPRINT_III_REPORT.md`).
 
 Working features include exact flexible/multi-payer expenses, immutable audit
 and void/duplicate correction, balances, reported settlements, registered/guest
@@ -103,12 +105,13 @@ nine deletion gateway, fourteen private Storage/gateway checks and thirteen Node
 tests. Android emulator UI/process-death recovery passed with the native disk
 fence; exact-head CI evidence is in PR #8. Dates, revisions and the
 latest onboarding rehearsal are in
-[HANDOFF.md](HANDOFF.md); [historical reports](docs/SPRINT_II_REPORT.md) retain the
-original evidence. These results do not establish production readiness.
+[HANDOFF.md](HANDOFF.md); the historical reports (removed; see
+`git show d248519:docs/SPRINT_II_REPORT.md`) retain the original evidence.
+These results do not establish production readiness.
 
 Physical Android, iOS/Keychain, destination sharing, callbacks/accessibility,
 hosted deletion/SMTP, signing, backup/restore and staffed privacy/support processes
-remain release gates. PDF/WebP receipts, localization, full
+remain release gates. Localization, full
 offline sync and push/email delivery are missing. Templates never post by
 themselves. [Roadmap](docs/roadmap.md) separates local tasks from owner/hardware gates.
 
@@ -133,7 +136,7 @@ themselves. [Roadmap](docs/roadmap.md) separates local tasks from owner/hardware
 Read [AGENTS.md](AGENTS.md), then [CONTRIBUTING.md](CONTRIBUTING.md) for collaborator
 and fork paths, identity, tests, commits and PR commands. The native unsent draft
 restart task passed in Sprint III. Pick the current independent P1 task from
-[the roadmap](docs/roadmap.md) and branch from the applicable baseline before editing.
+[the roadmap](docs/roadmap.md) and branch from `master` (`upstream/master` in a fork) before editing.
 
 Install/sign in to Claude Code using its [official quickstart](https://code.claude.com/docs/en/quickstart).
 From the repository root run `claude`. Root [CLAUDE.md](CLAUDE.md) imports the shared

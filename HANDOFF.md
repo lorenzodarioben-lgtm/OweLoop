@@ -1,5 +1,68 @@
 # OweLoop engineering handoff
 
+## Batch 1 on master — 2026-12-07
+
+Four pull requests followed PR #8 (`a14fd85`) into `master`; PR #12's merge
+`a2a86b6` closes the set. No deployment, release or hosted data operation
+occurred. This section supersedes the Sprint III checkpoint's statement that
+PDF/WebP receipts and schedule end dates are omitted.
+
+- **Session-bound expense entry**
+  ([PR #9](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/9), `ee94da7`).
+  Builds on the `authenticatedSession` token from `0db57d6`. Schedule, template,
+  recurring-draft and void-and-duplicate entry is bound to the session that
+  rendered it; a tap from an earlier session, including A to B to A, is refused,
+  and an unbound route value is treated as stale. Add Expense closes on any
+  session change, including a same-account profile reload, and stale Post and
+  draft actions do nothing.
+- **Remaining confirmation dialogs**
+  ([PR #10](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/10), `fa6c6e7`).
+  The void, settlement, group settings, group detail, guest claim, invitation
+  and account deletion dialogs refuse stale taps, bind to the opening session and
+  recheck after they return. After the server confirms a deletion, local cleanup
+  clears only the deleted account's own stores, whatever session is current.
+- **Schedule end dates**
+  ([PR #11](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/11), `5601abb`,
+  [ADR 0019](docs/decisions/0019-recurrence-end-dates.md), migration
+  `20261203000000_recurrence_end_dates`). An optional, inclusive end date in the
+  schedule's timezone; discovery and the next date skip later dates. A changed
+  end date must be today or later. Changing only the end date never rewrites
+  discovered occurrences, pending proposals or their request identities; a
+  cadence, anchor or timezone change in the same edit still skips future pending
+  proposals, as calendar edits did before end dates. New RPC overloads carry
+  `p_end_date`; the ADR 0015 signatures stay.
+- **WebP and PDF receipts**
+  ([PR #12](https://github.com/lorenzodarioben-lgtm/OweLoop/pull/12), `0c42bbb`,
+  [ADR 0020](docs/decisions/0020-receipt-pdf-webp.md), migration
+  `20261203010000_receipt_pdf_webp`). The gateway checks the structure of
+  still-image (non-animated) WebP and PDF files (no PDF content scan); WebP shows in the app and PDF opens through
+  the system share sheet, never rendered in OweLoop. A file refused locally, or
+  by the gateway before reservation, gets a notice; a rejected retry keeps the
+  selection and ID; any other upload error stays an unknown outcome with same-ID
+  retry. Receipt actions are bound to the session. On Android, OweLoop deletes
+  `share_plus`'s cache copy of a shared file together with this account's own
+  file.
+
+Validation on `a0e57ec` (2026-12-07, Windows), whose tree equals `a2a86b6`:
+`dart format` 212 files, 0 changed; `flutter analyze` clean; `flutter test` 706
+passed, 5 skipped (the four live-gated `test/live/financial_transport_test.dart`
+tests, and one symlink test in `receipt_plugin_copy_test.dart` that skips on
+Windows). `.\scripts\check-local.ps1 -SkipInstall -DartIntegration
+-StorageAndFunctions` passed: 31 migrations, 571 pgTAP tests in 19 files, clean
+lint, 6 deletion and 13 receipt/native-checkpoint Node tests, 20+11 and 26+5
+populated upgrades, 66 HTTP assertions, 9 local Edge gateway assertions, 19 private
+Storage/gateway receipt assertions and 4 live SDK tests.
+
+Not verified: no Android emulator or device run covers this set, including the
+`share_plus` copy cleanup (tested against a simulated share transport and a host
+temporary folder standing in for the app cache only). The post-merge native integration run on `master`
+stopped during Gradle setup on a Maven Central HTTP 429 before any test ran; it
+is not evidence either way. Physical Android, iOS, native picker/share
+destinations and the other release gates below remain open. ADR 0019 asks the
+owner to confirm that extending a past end date may discover dates in the 90-day
+window, and notes the populated-upgrade check has no schedule rows. Durable
+selected receipt bytes remain out of scope (ADR 0020).
+
 ## PR #8 stabilization — 2026-11-30
 
 Schedule create/edit dialogs could retain unsaved input across an account
@@ -20,8 +83,9 @@ on `codex/functional-completion` while
 deployment, release or hosted/production data operation occurred. Existing human
 Git identity is preserved. A tracked document cannot contain its own final SHA;
 resolve `git rev-parse HEAD`, `git rev-parse origin/codex/functional-completion`
-and PR #8's head/checks after fetching. See [Sprint III](docs/SPRINT_III_REPORT.md)
-and the [Git-generated changed-file manifest](docs/SPRINT_III_FILES.txt).
+and PR #8's head/checks after fetching. See the Sprint III report (removed; see
+`git show a939b8b:docs/SPRINT_III_REPORT.md`) and the Git-generated changed-file
+manifest (removed; see `git show a939b8b:docs/SPRINT_III_FILES.txt`).
 
 Delivered: serialized account recovery and original-ID retry; actual unsent-draft
 process restart/isolation; an Android worker-thread secure-store disk fence before
@@ -80,8 +144,9 @@ no product feature, financial change or migration. START_HERE is the setup hub;
 CLAUDE.md imports AGENTS.md, which owns shared engineering contracts.
 CONTRIBUTING documents collaborator/fork branches from the unmerged baseline.
 The roadmap now separates a safe first engineering task from hardware/operator
-release gates and optional product work. Historical reports/160-path manifest
-remain checkpoint artifacts; current paths come from Git.
+release gates and optional product work. Historical reports and the 160-path manifest
+are preserved in Git history (the manifest:
+`git show d248519:docs/changed-files.txt`); current paths come from Git.
 
 `npm run dev:check` diagnoses prerequisites without installing/modifying tools.
 Explicit `dev:start -- --configure-mobile` creates a per-checkout local app
@@ -144,7 +209,8 @@ guidance), `docs/FUNCTIONAL_COMPLETION_REPORT.md`/`docs/SPRINT_II_REPORT.md`
 validation), `scripts/check-local.ps1` (platform command selection), `package.json`
 (script entry points), `.gitignore` (generated dev backend) and
 `.github/workflows/mobile-ci.yml` (automatic link check). The 160-path manifest
-is preserved as functional-sprint evidence; use Git for the full current diff.
+is preserved in Git history as functional-sprint evidence
+(`git show d248519:docs/changed-files.txt`); use Git for the full current diff.
 
 ## Delivery state
 
@@ -162,8 +228,9 @@ recovery are verified. Final documentation follows that code checkpoint.
 Resolve the exact delivered revision with `git rev-parse HEAD` and
 `git rev-parse origin/codex/functional-completion`; a document cannot contain
 the hash of its own containing commit. The final PR description records delivery
-state. See [Sprint II evidence](docs/SPRINT_II_REPORT.md), the
-[combined completion report](docs/FUNCTIONAL_COMPLETION_REPORT.md) and the
+state. See the Sprint II evidence (removed; see
+`git show d248519:docs/SPRINT_II_REPORT.md`), the combined completion report
+(removed; see `git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`) and the
 [design handoff](docs/DESIGN_HANDOFF.md). Visual design remains a separate phase.
 
 Local-only ignored setup/build artifacts include `mobile/.env`, `.dart_tool`,
@@ -349,5 +416,10 @@ No placeholder is counted as a finished feature.
 
 ## Single next action
 
-Check the live state of PR #8. Once merged, start new work from `origin/master`.
-Follow the [roadmap](docs/roadmap.md) for remaining device and release validation.
+PR #8 and Batch 1 (PRs #9 to #12) are merged; start new work from the
+source repository's `master` (`origin/master` in a direct clone,
+`upstream/master` in a fork; see [CONTRIBUTING](CONTRIBUTING.md)). Follow the [roadmap](docs/roadmap.md): the P0 device, hosted and
+operational gates come first (physical Android, now including WebP/PDF picker,
+share-sheet handoff and the `share_plus` copy cleanup, then iOS); then P1
+large-group validation on real devices; then the remaining P2 items, each
+independently scoped.

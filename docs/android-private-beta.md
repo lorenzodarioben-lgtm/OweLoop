@@ -41,7 +41,8 @@ leaving this host's loopback/SDK repair and all physical-runtime checks open.
 
 Sprint II independently compiled/installed the expanded native journey and
 force-stop probe on an API35 emulator. Check the exact status and revision in
-[Sprint II](SPRINT_II_REPORT.md) and use [native testing](native-recovery-testing.md)
+the Sprint II report (removed; see `git show d248519:docs/SPRINT_II_REPORT.md`)
+and use [native testing](native-recovery-testing.md)
 to reproduce it. Runtime attempts exposed a missing-operation lookup mismatch
 in the real Dart SDK; source correction and actual verification are recorded
 there. Neither a debug build nor emulator result checks physical share import,

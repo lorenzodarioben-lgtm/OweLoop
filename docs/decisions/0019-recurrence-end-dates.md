@@ -1,6 +1,6 @@
 # 0019: Optional inclusive recurrence end dates
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 - Amends: 0015
 

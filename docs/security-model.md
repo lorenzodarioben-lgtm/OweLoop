@@ -1,19 +1,29 @@
 # Security model
 
-Receipt images live in a private Storage bucket. Only the trusted gateway can
+Receipt files live in a private Storage bucket. Only the trusted gateway can
 upload/confirm/delete bytes; current-member RLS controls every fresh download.
 Restrictive policies deny direct client Storage writes. Pending objects are not
 shared. Metadata/events have RLS and no client DML; completion/stale cleanup are
 service-only. SHA-256 binds retry identity to caller/expense/type/size/content.
-PNG/JPEG structure/dimensions and body size are checked before storage. No public
-or signed URL is generated. See [ADR 0016](decisions/0016-private-receipt-gateway.md).
+The table check, the reservation RPC and the bucket allow only `image/png`,
+`image/jpeg`, `image/webp` and `application/pdf`. The gateway checks PNG/JPEG
+structure and dimensions, still-image WebP structure and dimensions (animated
+WebP is rejected) and PDF header/trailer structure, plus body size, before
+storage; the declared type must equal the sniffed type. PDF content is not
+scanned, so the app never renders a PDF: it opens only in an external viewer
+the user chooses. No public or signed URL is generated. See
+[ADR 0016](decisions/0016-private-receipt-gateway.md) and
+[ADR 0020](decisions/0020-receipt-pdf-webp.md).
 
 Sprint III schedules/occurrences have current-membership RLS and guarded RPC-only
 mutations. Creator/admin versioned edits, bounded server-calendar discovery and
 atomic occurrence/expense posting retain ordinary persist-before-send recovery.
 Pauses, cancellation, archive and removal prevent fresh posting; matching completed
 replay returns the existing authorized result. No scheduler can post by itself.
-See [ADR 0015](decisions/0015-bounded-review-only-recurrence.md).
+An optional end date goes through the same guarded create/edit RPCs and only
+stops future discovery; it never rewrites an occurrence. See
+[ADR 0015](decisions/0015-bounded-review-only-recurrence.md) and
+[ADR 0019](decisions/0019-recurrence-end-dates.md).
 
 The Flutter client is untrusted. It receives a public Supabase URL/key and a
 user session. Service-role keys, database passwords and signing material never
@@ -110,7 +120,9 @@ Local pgTAP tests unauthorized DML, owner/admin/member/outsider/anonymous roles,
 removed access, idempotency, invariants and deletion. Real local Auth/PostgREST
 exercises concurrent requests and actual Admin deletion. Handler tests cover
 malformed input, authentication, blockers, verified target and safe failures.
-Executed counts are in [the completion report](FUNCTIONAL_COMPLETION_REPORT.md).
+Executed counts are in the completion report (removed; see
+`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`) and
+[HANDOFF](../HANDOFF.md).
 
 Hosted rate limiting, abuse response, SMTP, support/privacy notices, backup
 recovery, crash reporting and native secure storage/callback testing remain

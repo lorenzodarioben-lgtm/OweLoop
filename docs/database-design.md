@@ -1,5 +1,33 @@
 # Database design
 
+Migration 31, `20261203010000_receipt_pdf_webp`, widens receipts to WebP and
+PDF. The `expense_receipts.mime_type` check, the `reserve_expense_receipt`
+allow-list and the private `oweloop-receipts` bucket's `allowed_mime_types` all
+become `image/png`, `image/jpeg`, `image/webp` and `application/pdf`; opaque
+object keys end `.png`, `.jpg`, `.webp` or `.pdf`. The 4 MiB size bound,
+identity reuse checks and the twenty-receipt limit are unchanged. A missing
+bucket is created with the new configuration. An existing bucket is widened only
+from the exact private, 4 MiB, PNG/JPEG configuration migration 28 created. An
+already-widened private bucket with a limit of 4 MiB or less is accepted only if
+its MIME array is exactly `image/png`, `image/jpeg`, `image/webp`,
+`application/pdf`, in that order. Any public, unbounded or over-4 MiB bucket,
+or any other MIME array, stops the migration. See
+[ADR 0020](decisions/0020-receipt-pdf-webp.md).
+
+Migration 30, `20261203000000_recurrence_end_dates`, adds the nullable
+`expense_schedules.end_date`: a calendar date from 2000-01-01 through
+2100-12-31, on or after `anchor_date` (table constraint
+`expense_schedules_end_on_or_after_anchor`). New overloads
+`create_expense_schedule(..., p_end_date date)` and
+`update_expense_schedule(..., p_enabled, p_end_date date, p_cancel default false)`
+take a required `p_end_date` (null is open-ended); the earlier five- and
+eight-argument functions remain and never write `end_date`. An edit that changes
+the end date must keep it today or later in the schedule's timezone, under the
+same group lock, creator/admin check and revision bump. `get_expense_schedule_page`
+keeps its signature and stops discovery and the derived next date after the end
+date; existing occurrences are never rewritten. Execute is granted to
+`authenticated` only. See [ADR 0019](decisions/0019-recurrence-end-dates.md).
+
 Migration 29, `20261028020000_aggregate_balance_validation`, replaces only the
 canonical read implementation: grouped allocation validation and one materialized
 member-row calculation retain current authorization, exact totals, bigint bounds,
@@ -25,7 +53,7 @@ Personal export now includes currently readable schedules/occurrences.
 PostgreSQL owns authorization, transaction boundaries and financial consistency.
 The original twelve migrations remain unchanged. Eight forward migrations dated
 `20261024` extend that baseline; six `20261025` migrations add Sprint II.
-New environments apply all twenty-nine in order. The original twenty-six are unchanged.
+New environments apply all thirty-one in order. The original twenty-six are unchanged.
 
 ## Authoritative records
 

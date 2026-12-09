@@ -1,6 +1,6 @@
 # 0020: WebP and PDF receipts
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-03
 
 Amends [0016](0016-private-receipt-gateway.md). Everything in 0016 still applies
@@ -22,8 +22,12 @@ in the app would need a new rendering dependency.
   Migration `20261203010000_receipt_pdf_webp.sql` widens the
   `expense_receipts.mime_type` check, the `reserve_expense_receipt` allow-list
   (opaque keys end `.webp` or `.pdf`) and the private bucket's
-  `allowed_mime_types`. The bucket is widened only from the exact configuration
-  0016 created; any other configuration stops the migration.
+  `allowed_mime_types`. A missing bucket is created with the new configuration.
+  An existing bucket is widened only from the exact private, 4 MiB, PNG/JPEG
+  configuration 0016 created. An already-widened private bucket with a limit of
+  4 MiB or less is accepted only if its MIME array is exactly `image/png`,
+  `image/jpeg`, `image/webp`, `application/pdf`, in that order. Any public,
+  unbounded or over-4 MiB bucket, or any other MIME array, stops the migration.
 - **Gateway sniffing.** The declared type must equal the sniffed type, as before.
   WebP: `RIFF` size equal to the file length, the `WEBP` fourcc, a first chunk of
   `VP8 `, `VP8L` or `VP8X`, every chunk inside the file, exactly one image

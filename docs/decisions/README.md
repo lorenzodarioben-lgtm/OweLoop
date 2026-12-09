@@ -2,6 +2,10 @@
 
 Sprint III: [0015 — bounded review-only recurrence](0015-bounded-review-only-recurrence.md).
 Receipts: [0016 — private receipt gateway](0016-private-receipt-gateway.md).
+Durability: [0017 — Android secure-storage disk completion](0017-android-secure-storage-durability.md).
+Balances: [0018 — aggregate balance validation](0018-aggregate-balance-validation.md).
+Recurrence: [0019 — optional inclusive recurrence end dates](0019-recurrence-end-dates.md) (amends 0015).
+Receipts: [0020 — WebP and PDF receipts](0020-receipt-pdf-webp.md) (amends 0016).
 
 Architecture Decision Records (ADRs) preserve decisions that affect the project's direction and would be costly or confusing to rediscover later.
 

@@ -17,7 +17,8 @@ fourteen private Storage/gateway assertions and thirteen Node tests (six deletio
 five receipt, two marker). The isolated helper verifies populated 20+forward and
 26+forward upgrades; the latter retains Sprint II template configuration.
 `node --test scripts/native-checkpoint.test.mjs` tests marker failure/timeout.
-Actual API35 draft restart evidence is linked in [Sprint III](SPRINT_III_REPORT.md).
+Actual API35 draft restart evidence is linked in the Sprint III report (removed;
+see `git show a939b8b:docs/SPRINT_III_REPORT.md`) and in [HANDOFF](../HANDOFF.md).
 Counts below describe the earlier baseline unless explicitly updated.
 
 Run commands from the repository root unless a block says `cd mobile`.
@@ -147,7 +148,8 @@ for contract/CI details and Bash commands for CI's normal backend on 55421.
 The native workflow runs on manual dispatch or changes to its harness paths; it
 uses API 35/local Supabase on Ubuntu. Ordinary source changes do not rerun that
 heavy workflow automatically. At the functional checkpoint the UI journey and
-all four process checkpoints passed; exact evidence is in [Sprint II](SPRINT_II_REPORT.md).
+all four process checkpoints passed; exact evidence is in the Sprint II report
+(removed; see `git show d248519:docs/SPRINT_II_REPORT.md`).
 The outgoing Windows host's Gradle loopback failure/no AVD remains a local build/
 launch limitation, even though independent CI compiled and executed the app.
 
@@ -170,6 +172,8 @@ incident ownership. No script checks off these gates for you.
 ## Latest evidence
 
 [HANDOFF](../HANDOFF.md) records the fresh-clone onboarding execution and any
-skips/failures; [functional report](FUNCTIONAL_COMPLETION_REPORT.md) and
-[Sprint II](SPRINT_II_REPORT.md) preserve earlier checkpoint evidence. Do not call
-an inherited result a new local execution. Inspect exact-head CI on the PR.
+skips/failures; the functional report and the Sprint II report (removed; see
+`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md` and
+`git show d248519:docs/SPRINT_II_REPORT.md`) preserve earlier checkpoint
+evidence. Do not call an inherited result a new local execution. Inspect
+exact-head CI on the PR.

@@ -4,9 +4,10 @@ The repository includes a configuration-gated native test at
 `mobile/integration_test/private_beta_journey_test.dart`. It registers a local
 disposable account and exercises real repositories through the UI. Without
 local URL/key Dart defines it is skipped; it refuses hosted endpoints. Emulator
-attempts and their actual status are recorded in [Sprint II](SPRINT_II_REPORT.md)
-and [native testing](native-recovery-testing.md). Physical-device checks remain
-open. The Node HTTP journey establishes backend concurrency evidence separately.
+attempts and their actual status are recorded in the Sprint II report (removed;
+see `git show d248519:docs/SPRINT_II_REPORT.md`) and
+[native testing](native-recovery-testing.md). Physical-device checks remain open.
+The Node HTTP journey establishes backend concurrency evidence separately.
 
 ## Controlled two-account journey
 

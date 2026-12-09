@@ -3,8 +3,19 @@
 The two functional sprints delivered the shared-expense core, guarded exact
 financial operations/recovery, lifecycle/account handling, complete history,
 categories/templates, private exports/sharing, inbox and device settings.
-See [functional inventory](FUNCTIONAL_COMPLETION_REPORT.md), [Sprint II evidence](SPRINT_II_REPORT.md)
-and [HANDOFF](../HANDOFF.md). Code availability is separate from release readiness.
+See the functional inventory (removed; see
+`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`), the Sprint II evidence
+(removed; see `git show d248519:docs/SPRINT_II_REPORT.md`) and
+[HANDOFF](../HANDOFF.md). Code availability is separate from release readiness.
+
+## Completed — session-bound entry and confirmation dialogs
+
+Expense openers, Add Expense, template, recurring-draft and void-and-duplicate
+entry (PR #9), and the void, settlement, group settings, group detail, guest
+claim, invitation and account deletion confirmations (PR #10) are bound to the
+session that opened them. A tap or dialog from an earlier session, including A
+to B to A, does nothing in the next one. See [HANDOFF](../HANDOFF.md) and the
+session widget regressions.
 
 ## Completed — recurrence editor session isolation
 
@@ -15,8 +26,9 @@ Delayed writes cannot change the new session's view. See
 ## Completed — native unsent draft restart coverage
 
 Completed in Sprint III: the actual API35 emulator run passed the new draft and
-resume-draft checkpoints plus all four financial checkpoints. See
-[Sprint III](SPRINT_III_REPORT.md). The original acceptance contract follows.
+resume-draft checkpoints plus all four financial checkpoints. See the Sprint III
+report (removed; see `git show a939b8b:docs/SPRINT_III_REPORT.md`) and
+[HANDOFF](../HANDOFF.md). The original acceptance contract follows.
 
 - **Former gap:** unsent draft save/restore previously lacked an actual restart
   probe. Six real process checkpoints now pass with the Android disk fence.
@@ -69,8 +81,8 @@ actual device measurements. No timing target should be invented from one SQL run
 
 | Task | Current → expected / motivation | Relevant files / dependencies | Acceptance |
 | --- | --- | --- | --- |
-| Receipt extensions | Private PNG/JPEG, actual Storage/security tests and local setup delivered; PDF/WebP and durable selected bytes omitted | Receipt repository/viewer, trusted gateway, ADR 0016; native file lifecycle and explicit format/privacy review | Preserve private access, bounded content, same-ID retry and ready-file retention; profile actual Android/iOS picker before distribution |
-| Recurrence extensions | Four review-only cadences, bounded discovery, calendar/concurrency tests delivered; no end-date control | Schedule domain/RPC/UI, ADR 0015 | Future end dates must preserve stable occurrences, revision boundaries and explicit financial confirmation |
+| Receipt extensions | Private PNG/JPEG, actual Storage/security tests and local setup delivered; WebP (shown in-app) and PDF (opened through the share sheet) delivered in PR #12 under ADR 0020; durable selected bytes still omitted | Receipt repository/viewer, trusted gateway, ADRs 0016 and 0020; native file lifecycle and explicit privacy review | Preserve private access, bounded content, same-ID retry and ready-file retention; profile actual Android/iOS picker and share sheet with WebP/PDF before distribution |
+| Recurrence extensions | Four review-only cadences, bounded discovery, calendar/concurrency tests delivered; optional inclusive end dates delivered in PR #11 under ADR 0019 | Schedule domain/RPC/UI, ADRs 0015 and 0019 | Further extensions must preserve stable occurrences, revision boundaries and explicit financial confirmation |
 | Localization | English labels only → reviewed locale/currency/date presentation | `mobile/lib/` presentation and supported currencies; product locale decisions | Exact parsing/formatting unchanged, long text/layout, semantics and locale tests |
 | Broader offline support | Secure unsent drafts/manual uncertain-operation recovery → clear stale/offline reads and controlled unposted intentions | Auth/session controllers, repositories, operations/draft stores; scope/retention decision | Account isolation, reconnect revalidation, no silent loss or automatic financial posting; never replace authoritative balance with speculative success |
 | Notification delivery | Manual-refresh private inbox only → explicitly opted-in delivery | Notification feature/current authorization RPCs; delivery provider/credentials and owner approval | No unknown-email enumeration, removed-user details or duplicate delivery; current source authorization, opt-out/privacy tested |

@@ -11,8 +11,8 @@ expense and settlement history, expense drafts, exports, profile editing
 and a deployable trusted deletion component. Sprint II adds audited archive
 recovery, optional immutable categories, reviewed reusable templates, settlement
 filters, consistent snapshots/private CSV/JSON sharing, a private activity inbox
-and device currency/cleanup settings. The
-[completion report](docs/FUNCTIONAL_COMPLETION_REPORT.md) separates tested code
+and device currency/cleanup settings. The completion report (removed; see
+`git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md`) separates tested code
 from unverified device/hosted behavior and missing features.
 
 Financial correctness, authorization, understandable errors and accessible

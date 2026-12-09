@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-28
+- Amended by: [0019](0019-recurrence-end-dates.md) (optional inclusive schedule end dates)
 
 Schedules pin the validated template name/configuration at creation. Editing or
 deleting the live template cannot change these snapshots; a deleted creator is
