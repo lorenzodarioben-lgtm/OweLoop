@@ -211,6 +211,7 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
           ),
           GroupDetailStatus.ready => _SettingsContent(
             state: state,
+            session: _built,
             controller: controller,
             formKey: _formKey,
             nameController: _nameController,
@@ -229,6 +230,7 @@ class _GroupSettingsScreenState extends ConsumerState<GroupSettingsScreen> {
 class _SettingsContent extends StatelessWidget {
   const _SettingsContent({
     required this.state,
+    required this.session,
     required this.controller,
     required this.formKey,
     required this.nameController,
@@ -240,6 +242,9 @@ class _SettingsContent extends StatelessWidget {
   });
 
   final GroupDetailState state;
+
+  /// The session the page was built in.
+  final Object? session;
   final GroupDetailController controller;
   final GlobalKey<FormState> formKey;
   final TextEditingController nameController;
@@ -306,6 +311,11 @@ class _SettingsContent extends StatelessWidget {
             subtitle: Text(member.isGuest ? 'Guest' : member.role.label),
             trailing: canManage && member.role != GroupRole.owner
                 ? PopupMenuButton<_MemberAction>(
+                    // The session token and member id remount the button, so a
+                    // menu opened in an earlier session, or on a row another
+                    // member has since moved into, completes without a
+                    // callback.
+                    key: ValueKey((session, member.id)),
                     onSelected: (action) =>
                         onMemberAction(controller, member, action),
                     itemBuilder: (_) => [
