@@ -90,22 +90,30 @@ class _ExpenseReceiptsSectionState
       _busy = true;
       _notice = null;
     });
+    // Picking and reading happen before any network call: a failure there is
+    // a notice, like a first-attempt rejection, and no selection is kept.
+    void refuseLocally(String notice) {
+      if (!_current(generation, account)) return;
+      setState(() {
+        _pending = null;
+        _notice = notice;
+      });
+    }
+
     try {
       if (!retry) {
-        final file = await ref.read(receiptPickerProvider)();
-        if (!_current(generation, account) || file == null) return;
         final ReceiptUpload selected;
         try {
-          selected = await ReceiptUpload.read(file);
-        } on FormatException catch (error) {
-          // The local file was refused before any network call: a notice,
-          // like a first-attempt rejection, and no selection is kept.
-          if (_current(generation, account)) {
-            setState(() {
-              _pending = null;
-              _notice = error.message;
-            });
+          final file = await ref.read(receiptPickerProvider)();
+          if (!_current(generation, account) || file == null) return;
+          try {
+            selected = await ReceiptUpload.read(file);
+          } on FormatException catch (error) {
+            refuseLocally(error.message);
+            return;
           }
+        } catch (_) {
+          refuseLocally(_unreadableNotice);
           return;
         }
         if (!_current(generation, account)) return;
@@ -375,6 +383,9 @@ class _ExpenseReceiptsSectionState
     );
   }
 }
+
+const _unreadableNotice =
+    'The selected file couldn\'t be read. Nothing was uploaded; choose the file again.';
 
 String _handoffNotice(ShareResultStatus status) => switch (status) {
   ShareResultStatus.success =>

@@ -45,8 +45,12 @@ class MemoryExpenseDraftStore implements ExpenseDraftStore {
     records.remove((accountId, groupId));
   }
 
+  /// Called with the account of each whole-account deletion, before it runs.
+  void Function(String accountId)? onDeleteAccount;
+
   @override
   Future<void> deleteAccount(String accountId) async {
+    onDeleteAccount?.call(accountId);
     records.removeWhere((key, value) => key.$1 == accountId);
   }
 }

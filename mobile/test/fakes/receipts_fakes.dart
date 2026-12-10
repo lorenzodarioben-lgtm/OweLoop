@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
@@ -21,6 +22,27 @@ final receiptPdf = Uint8List.fromList(
     '%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nstartxref\n9\n%%EOF\n',
   ),
 );
+
+/// A chosen receipt whose local read fails with an I/O error, as a file
+/// removed or made unreadable after it was picked can. With [atLength] the
+/// size check fails; otherwise the bytes stream fails part way through.
+class UnreadableReceiptFile extends XFile {
+  UnreadableReceiptFile({this.atLength = false})
+    : super.fromData(receiptPng, path: 'receipt.png', mimeType: 'image/png');
+  final bool atLength;
+
+  @override
+  Future<int> length() async {
+    if (atLength) throw const FileSystemException('Cannot stat', 'receipt.png');
+    return receiptPng.length;
+  }
+
+  @override
+  Stream<Uint8List> openRead([int? start, int? end]) async* {
+    yield receiptPng.sublist(0, 8);
+    throw const FileSystemException('Read failed', 'receipt.png');
+  }
+}
 
 /// Ready receipts, one per entry of [mimes], when [ready] is true. The first
 /// receipt takes the most recent uploaded ID so same-ID retry is visible.

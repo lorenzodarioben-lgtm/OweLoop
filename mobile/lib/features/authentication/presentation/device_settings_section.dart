@@ -4,7 +4,9 @@ import '../data/device_preferences.dart';
 import '../state/authentication_providers.dart';
 import '../../groups/validation/group_validators.dart';
 import '../../expenses/data/expense_draft_store.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../../core/operations/export_sharing.dart';
+import 'authenticated_dialog.dart';
 
 class DeviceSettingsSection extends ConsumerStatefulWidget {
   const DeviceSettingsSection({super.key});
@@ -53,9 +55,15 @@ class _DeviceSettingsSectionState extends ConsumerState<DeviceSettingsSection> {
     }
   }
 
-  Future<void> _currencyChanged(String? value) async {
+  /// [built] is the session the menu was rendered in; a choice delivered
+  /// after a change, including A to B to A, is refused.
+  Future<void> _currencyChanged(Object? built, String? value) async {
     final account = _account;
-    if (account == null || _busy) return;
+    if (account == null ||
+        _busy ||
+        !ref.read(authenticationControllerProvider).isCurrentSession(built)) {
+      return;
+    }
     final generation = _generation;
     setState(() => _busy = true);
     try {
@@ -79,11 +87,16 @@ class _DeviceSettingsSectionState extends ConsumerState<DeviceSettingsSection> {
     }
   }
 
-  Future<void> _clear({required bool drafts}) async {
+  /// [built] is the session the opener was rendered in. A tap delivered after
+  /// a change but before the redraw, including A to B to A, is refused, and
+  /// the dialog closes if the session changes while it is open.
+  Future<void> _clear(Object? built, {required bool drafts}) async {
+    final auth = ref.read(authenticationControllerProvider);
     final account = _account;
-    if (account == null || _busy) return;
-    final confirmed = await showDialog<bool>(
+    if (account == null || _busy || !auth.isCurrentSession(built)) return;
+    final confirmed = await showAuthenticatedDialog<bool>(
       context: context,
+      auth: auth,
       builder: (dialogContext) => AlertDialog(
         title: Text(
           drafts ? 'Clear unsent drafts?' : 'Clear temporary exports?',
@@ -95,17 +108,22 @@ class _DeviceSettingsSectionState extends ConsumerState<DeviceSettingsSection> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => popDialog(dialogContext, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => popDialog(dialogContext, true),
             child: const Text('Clear'),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted || _account != account) return;
+    if (confirmed != true ||
+        !mounted ||
+        !auth.isCurrentSession(built) ||
+        _account != account) {
+      return;
+    }
     final generation = _generation;
     setState(() => _busy = true);
     try {
@@ -133,40 +151,53 @@ class _DeviceSettingsSectionState extends ConsumerState<DeviceSettingsSection> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const Text('Device settings'),
-      const Text(
-        'These preferences apply to this account on this device and are not synchronized.',
+  Widget build(BuildContext context) {
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
       ),
-      DropdownButtonFormField<String>(
-        key: ValueKey('$_account:$_currency'),
-        initialValue: _currency,
-        decoration: const InputDecoration(
-          labelText: 'Default currency for new groups',
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Device settings'),
+        const Text(
+          'These preferences apply to this account on this device and are not synchronized.',
         ),
-        items: [
-          const DropdownMenuItem(value: null, child: Text('Choose each time')),
-          for (final code in GroupValidators.supportedCurrencies)
-            DropdownMenuItem(value: code, child: Text(code)),
-        ],
-        onChanged: _busy ? null : _currencyChanged,
-      ),
-      Wrap(
-        children: [
-          TextButton(
-            onPressed: _busy ? null : () => _clear(drafts: true),
-            child: const Text('Clear unsent drafts'),
+        DropdownButtonFormField<String>(
+          // The session token remounts the field, closing a menu opened in an
+          // earlier session even when account and currency are unchanged.
+          key: ValueKey((built, _account, _currency)),
+          initialValue: _currency,
+          decoration: const InputDecoration(
+            labelText: 'Default currency for new groups',
           ),
-          TextButton(
-            onPressed: _busy ? null : () => _clear(drafts: false),
-            child: const Text('Clear temporary exports'),
-          ),
-        ],
-      ),
-      if (_busy) const LinearProgressIndicator(),
-      if (_message != null) Semantics(liveRegion: true, child: Text(_message!)),
-    ],
-  );
+          items: [
+            const DropdownMenuItem(
+              value: null,
+              child: Text('Choose each time'),
+            ),
+            for (final code in GroupValidators.supportedCurrencies)
+              DropdownMenuItem(value: code, child: Text(code)),
+          ],
+          onChanged: _busy ? null : (value) => _currencyChanged(built, value),
+        ),
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: _busy ? null : () => _clear(built, drafts: true),
+              child: const Text('Clear unsent drafts'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : () => _clear(built, drafts: false),
+              child: const Text('Clear temporary exports'),
+            ),
+          ],
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        if (_message != null)
+          Semantics(liveRegion: true, child: Text(_message!)),
+      ],
+    );
+  }
 }
