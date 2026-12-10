@@ -55,7 +55,7 @@ For sign-up testing, configure email confirmation in the development Supabase pr
 - `docs/` — product, architecture, and delivery planning.
 - `.github/workflows/` — continuous integration.
 
-See the [product requirements](docs/product-requirements.md), [architecture](docs/architecture.md), and [roadmap](docs/roadmap.md).
+See the [product requirements](docs/archive/product-requirements.md), [architecture](docs/architecture.md), and [roadmap](docs/roadmap.md).
 
 ## Private beta preparation
 
@@ -92,7 +92,7 @@ Run the local database check separately from the repository root with `npm run c
 
 MUST Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before changing code. Keep work focused, use one task per branch where practical, run the checks, review the diff, and describe scope, testing, and risks in pull requests.
 
-For a reusable task handoff, use the [agent handoff template](docs/agent-handoff-template.md). Significant architecture decisions should use the [ADR process](docs/decisions/README.md).
+For a reusable task handoff, use the [agent handoff template](docs/archive/agent-handoff-template.md). Significant architecture decisions should use the [ADR process](docs/decisions/README.md).
 
 ## Functional completion sprint
 
