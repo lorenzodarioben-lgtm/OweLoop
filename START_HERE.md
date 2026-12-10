@@ -103,11 +103,12 @@ Sprint III has 29 migrations, 205 passing ordinary Flutter tests (four live skip
 four separately passing live SDK tests, 483 pgTAP assertions, 58 financial API,
 nine deletion gateway, fourteen private Storage/gateway checks and thirteen Node
 tests. Android emulator UI/process-death recovery passed with the native disk
-fence; exact-head CI evidence is in PR #8. Dates, revisions and the
-latest onboarding rehearsal are in
-[HANDOFF.md](HANDOFF.md); the historical reports (removed; see
-`git show d248519:docs/SPRINT_II_REPORT.md`) retain the original evidence.
-These results do not establish production readiness.
+fence; exact-head CI evidence is in PR #8. Dates, revisions and the later,
+narrower source-folder rehearsal are in [HANDOFF.md](HANDOFF.md); the
+cold-clone onboarding rehearsal is in the
+[handoff history](docs/archive/handoff-history.md), and the historical reports
+(removed; see `git show d248519:docs/SPRINT_II_REPORT.md`) retain the original
+evidence. These results do not establish production readiness.
 
 Physical Android, iOS/Keychain, destination sharing, callbacks/accessibility,
 hosted deletion/SMTP, signing, backup/restore and staffed privacy/support processes

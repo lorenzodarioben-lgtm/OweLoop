@@ -94,9 +94,10 @@ when testing real email links.
   SDK write access and `FLUTTER_ROOT`/PATH consistency; do not delete user SDKs.
 
 [Testing levels](testing.md) distinguish quick, full, backend, native and release
-checks. [HANDOFF](../HANDOFF.md) records the actual cold-clone rehearsal and
-platform limits; the Sprint II report (removed; see
-`git show d248519:docs/SPRINT_II_REPORT.md`) preserves earlier exact-head CI
-and Android emulator evidence. Claude Code is optional tooling: follow its
+checks. [HANDOFF](../HANDOFF.md) records current platform limits and the
+[handoff history](archive/handoff-history.md) the actual cold-clone rehearsal;
+the Sprint II report (removed; see `git show d248519:docs/SPRINT_II_REPORT.md`)
+preserves earlier exact-head CI and Android emulator evidence. Claude Code is
+optional tooling: follow its
 [official quickstart](https://code.claude.com/docs/en/quickstart), then run `claude`
 from the repository root; no agent account or credential is shipped here.

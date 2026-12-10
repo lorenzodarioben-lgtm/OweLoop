@@ -171,8 +171,9 @@ incident ownership. No script checks off these gates for you.
 
 ## Latest evidence
 
-[HANDOFF](../HANDOFF.md) records the fresh-clone onboarding execution and any
-skips/failures; the functional report and the Sprint II report (removed; see
+The [handoff history](archive/handoff-history.md) records the fresh-clone
+onboarding execution and its skips/failures, and [HANDOFF](../HANDOFF.md) any
+later ones; the functional report and the Sprint II report (removed; see
 `git show d248519:docs/FUNCTIONAL_COMPLETION_REPORT.md` and
 `git show d248519:docs/SPRINT_II_REPORT.md`) preserve earlier checkpoint
 evidence. Do not call an inherited result a new local execution. Inspect
