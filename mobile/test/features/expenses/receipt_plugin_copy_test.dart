@@ -169,6 +169,56 @@ void main() {
       skip: Platform.isWindows ? 'links need a Windows privilege' : false,
     );
 
+    // Dart's Link needs a privilege Windows does not grant by default; a
+    // directory junction does not, and Dart reports one as a link.
+    Future<bool> linkFolder(String target) async {
+      if (!Platform.isWindows) {
+        Link(folder()).createSync(target);
+        return true;
+      }
+      final made = await Process.run('cmd', [
+        '/c',
+        'mklink',
+        '/J',
+        folder(),
+        target,
+      ]);
+      return made.exitCode == 0;
+    }
+
+    test('cleanup does not follow a plugin folder that is a link', () async {
+      final outside = await Directory.systemTemp.createTemp(
+        'oweloop-plugin-outside-',
+      );
+      final link = Link(folder());
+      addTearDown(() async {
+        if (link.existsSync()) link.deleteSync();
+        if (await outside.exists()) await outside.delete(recursive: true);
+      });
+      final name = 'oweloop-receipt-1.pdf';
+      final target = File('${outside.path}$sep$name')
+        ..writeAsBytesSync(receiptPdf);
+      if (!await linkFolder(outside.path)) {
+        markTestSkipped('this machine cannot create a directory link');
+        return;
+      }
+      expect(
+        FileSystemEntity.typeSync(folder(), followLinks: false),
+        FileSystemEntityType.link,
+      );
+      // Control: through the link, the target is reachable by the copy's path.
+      expect(File(plugin(name)).existsSync(), isTrue);
+      final kept = original('account-a', name);
+      await sharing().clearAccount('account-a');
+      expect(kept.existsSync(), isFalse, reason: 'the account file is cleared');
+      expect(target.existsSync(), isTrue, reason: 'outside the cache');
+      expect(link.existsSync(), isTrue);
+      final old = original('account-a', name, hours: 25);
+      await share(sharing(copy: false));
+      expect(old.existsSync(), isFalse, reason: 'the prune ran');
+      expect(target.existsSync(), isTrue);
+    });
+
     group('a copy that cannot be deleted keeps its original', () {
       // Every plugin copy refuses deletion, as a locked file can on Windows.
       // An I/O override behaves the same on every platform; permissions do not.

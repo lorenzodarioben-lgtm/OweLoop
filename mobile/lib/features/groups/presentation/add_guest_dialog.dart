@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../domain/group_models.dart';
 import '../state/groups_providers.dart';
 import '../validation/group_validators.dart';
@@ -33,9 +34,7 @@ class _AddGuestDialogState extends ConsumerState<AddGuestDialog> {
     final added = await ref
         .read(groupDetailControllerProvider(widget.groupId))
         .addGuest(GuestCreationInput(displayName: _nameController.text));
-    if (added && mounted) {
-      Navigator.of(context).pop();
-    }
+    if (added && mounted) popDialog(context);
   }
 
   @override
@@ -77,9 +76,7 @@ class _AddGuestDialogState extends ConsumerState<AddGuestDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: state.isAddingGuest
-              ? null
-              : () => Navigator.of(context).pop(),
+          onPressed: state.isAddingGuest ? null : () => popDialog(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
