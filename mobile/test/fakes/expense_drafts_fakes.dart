@@ -12,6 +12,9 @@ class MemoryExpenseDraftStore implements ExpenseDraftStore {
   /// if it completed with one.
   Completer<void>? delayedWrite;
 
+  /// Each account deletion throws this, keeping the account's records.
+  Object? deleteAccountError;
+
   Future<void> _awaitWrite() async {
     final delayed = delayedWrite;
     delayedWrite = null;
@@ -51,6 +54,8 @@ class MemoryExpenseDraftStore implements ExpenseDraftStore {
   @override
   Future<void> deleteAccount(String accountId) async {
     onDeleteAccount?.call(accountId);
+    final error = deleteAccountError;
+    if (error != null) throw error;
     records.removeWhere((key, value) => key.$1 == accountId);
   }
 }

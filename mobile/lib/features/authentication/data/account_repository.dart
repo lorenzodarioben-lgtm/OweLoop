@@ -4,7 +4,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 abstract interface class AccountRepository {
   Future<Map<String, dynamic>> exportPersonalData();
   Future<List<String>> deletionBlockers();
-  Future<void> deleteAccount(String password);
+
+  /// Deletes [accountId], the account the caller confirmed, only while it
+  /// is the device's current session; otherwise sends nothing and throws.
+  Future<void> deleteAccount(String password, {required String accountId});
 }
 
 class SupabaseAccountRepository implements AccountRepository {
@@ -24,26 +27,57 @@ class SupabaseAccountRepository implements AccountRepository {
   }
 
   @override
-  Future<void> deleteAccount(String password) async {
+  Future<void> deleteAccount(
+    String password, {
+    required String accountId,
+  }) async {
+    // The function deletes whichever account the sent token authenticates.
+    // The caller confirmed accountId, but the device's session can change
+    // before its app state learns of it, so the session read here must still
+    // be accountId's. Without an explicit header the client reads the token
+    // at send time, after awaits, so it could belong to a session that
+    // became current since this read. Send the token of the session read
+    // here instead.
+    var session = client.auth.currentSession;
+    if (session == null || session.user.id != accountId) {
+      throw const AccountOperationException(_notConfirmed);
+    }
+    if (session.isExpired) {
+      final refreshed = (await client.auth.refreshSession(
+        session.refreshToken,
+      )).session;
+      if (refreshed == null || refreshed.user.id != accountId) {
+        throw const AccountOperationException(_notConfirmed);
+      }
+      session = refreshed;
+    }
     final response = await client.functions.invoke(
       'delete-account',
+      headers: {'Authorization': 'Bearer ${session.accessToken}'},
       body: {'password': password},
     );
     if (response.status != 200 ||
         response.data is! Map ||
         response.data['deleted'] != true) {
-      throw const AccountOperationException(
-        'Account deletion is not confirmed. Check your connection and account status before retrying.',
-      );
+      throw const AccountOperationException(_notConfirmed);
     }
-    // Auth may already have removed the server session. Clear the local copy.
+    // Auth may already have removed the server session. Clear the local copy
+    // only while it still belongs to the deleted account: a local sign-out
+    // ends whichever session is current, and another account may have
+    // signed in while the deletion was in flight.
+    if (client.auth.currentUser?.id != accountId) return;
+    // The deletion is confirmed, and that is what this method reports. gotrue
+    // removes the local session before anything here can throw: Auth
+    // rejecting the deleted user's token, or device storage failing, which is
+    // not an AuthException.
     try {
       await client.auth.signOut(scope: SignOutScope.local);
-    } on AuthException {
-      /* deleted user */
-    }
+    } catch (_) {}
   }
 }
+
+const _notConfirmed =
+    'Account deletion is not confirmed. Check your connection and account status before retrying.';
 
 class AccountOperationException implements Exception {
   const AccountOperationException(this.message);

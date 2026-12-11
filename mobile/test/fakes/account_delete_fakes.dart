@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:oweloop/core/operations/export_sharing.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
@@ -6,6 +11,7 @@ import 'package:oweloop/core/operations/pending_financial_operations.dart';
 import 'package:oweloop/features/authentication/data/account_repository.dart';
 import 'package:oweloop/features/authentication/data/device_preferences.dart';
 import 'package:oweloop/features/authentication/domain/auth_models.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 
 import 'authentication_fakes.dart';
 
@@ -15,7 +21,8 @@ import 'session_app.dart';
 
 /// Records `delete-account:<signed-in account>` for each deletion. A
 /// confirmed deletion ends as the real repository's does: with a local
-/// sign-out, whose signedOut event is delivered before it returns.
+/// sign-out, whose signedOut event is delivered before it returns, only while
+/// the account signed in when the deletion started is still signed in.
 class RecordingAccountRepository implements AccountRepository {
   RecordingAccountRepository(this.log, this.auth);
 
@@ -24,11 +31,15 @@ class RecordingAccountRepository implements AccountRepository {
   List<String> blockers = [];
 
   /// The signedOut event of the local sign-out never arrives. gotrue 2.26
-  /// does not produce this (it emits signedOut before the call whose
-  /// AuthException the repository swallows); kept to prove that the screen's
-  /// accountDeleted() call does not itself end a later session. The real
-  /// local sign-out ends whichever session is current when it runs.
+  /// does this when device storage fails during the sign-out: it removes the
+  /// session, then throws before it emits signedOut, and the repository
+  /// swallows the error. Also proves that the screen's accountDeleted() call
+  /// does not itself end another account's session.
   bool localSignOutFails = false;
+
+  /// Deletions are passed to this repository after they are recorded, in
+  /// place of the behaviour above.
+  AccountRepository? real;
 
   /// The next deletion waits for this completer after it is recorded, and
   /// throws its error if it completed with one.
@@ -37,13 +48,26 @@ class RecordingAccountRepository implements AccountRepository {
   @override
   Future<List<String>> deletionBlockers() async => blockers;
 
+  /// The account the screen asked to delete, for each deletion.
+  final List<String> expectedAccounts = [];
+
   @override
-  Future<void> deleteAccount(String password) async {
+  Future<void> deleteAccount(
+    String password, {
+    required String accountId,
+  }) async {
     log.record('delete-account');
+    expectedAccounts.add(accountId);
+    final deleted = log.account?.call();
     final hold = holdDelete;
     holdDelete = null;
     if (hold != null) await hold.future;
-    if (localSignOutFails) return;
+    final real = this.real;
+    if (real != null) {
+      return real.deleteAccount(password, accountId: accountId);
+    }
+    if (localSignOutFails || deleted == null) return;
+    if (log.account?.call() != deleted) return;
     auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
     await Future<void>.delayed(Duration.zero);
     final after = holdAfterSignOut;
@@ -68,6 +92,9 @@ class RecordingOperationStore implements FinancialOperationStore {
   /// The next write waits for this completer after it is recorded.
   Completer<void>? holdWrite;
 
+  /// Each write throws this after it is recorded.
+  Object? writeError;
+
   @override
   Future<List<PendingFinancialOperation>> read(String accountId) async => [];
 
@@ -80,6 +107,8 @@ class RecordingOperationStore implements FinancialOperationStore {
     final hold = holdWrite;
     holdWrite = null;
     if (hold != null) await hold.future;
+    final error = writeError;
+    if (error != null) throw error;
   }
 }
 
@@ -88,9 +117,15 @@ class RecordingExportSharing extends ExportSharing {
 
   final CallLog log;
 
+  /// Each clear throws this after it is recorded.
+  Object? clearError;
+
   @override
-  Future<void> clearAccount(String account) async =>
-      log.calls.add('exports-clear:$account');
+  Future<void> clearAccount(String account) async {
+    log.calls.add('exports-clear:$account');
+    final error = clearError;
+    if (error != null) throw error;
+  }
 }
 
 class RecordingDevicePreferences extends MemoryDevicePreferences {
@@ -101,12 +136,17 @@ class RecordingDevicePreferences extends MemoryDevicePreferences {
   /// The next clear waits for this completer after it is recorded.
   Completer<void>? holdDelete;
 
+  /// Each clear throws this after it is recorded, keeping the values.
+  Object? deleteError;
+
   @override
   Future<void> deleteAccount(String accountId) async {
     log.calls.add('prefs-clear:$accountId');
     final hold = holdDelete;
     holdDelete = null;
     if (hold != null) await hold.future;
+    final error = deleteError;
+    if (error != null) throw error;
     return super.deleteAccount(accountId);
   }
 }
@@ -116,16 +156,152 @@ class AccountDeleteFakes {
   AccountDeleteFakes(SessionApp app)
     : account = RecordingAccountRepository(app.log, app.session.auth),
       operations = RecordingOperationStore(app.log),
+      exports = RecordingExportSharing(app.log),
       preferences = RecordingDevicePreferences(app.log) {
     app.overrides.addAll([
       accountRepositoryProvider.overrideWithValue(account),
       financialOperationStoreProvider.overrideWithValue(operations),
-      exportSharingProvider.overrideWithValue(RecordingExportSharing(app.log)),
+      exportSharingProvider.overrideWithValue(exports),
       devicePreferencesProvider.overrideWithValue(preferences),
     ]);
   }
 
   final RecordingAccountRepository account;
   final RecordingOperationStore operations;
+  final RecordingExportSharing exports;
   final RecordingDevicePreferences preferences;
+}
+
+/// A stored session for [account]; its access token is `token-<account>`,
+/// or [token] if given.
+String sessionJson(String account, {String? token}) => jsonEncode({
+  'access_token': token ?? 'token-$account',
+  'refresh_token': 'refresh-$account',
+  'token_type': 'bearer',
+  'user': {
+    'id': account,
+    'aud': 'authenticated',
+    'email': '$account@example.test',
+    'created_at': '2026-01-01T00:00:00Z',
+    'app_metadata': <String, Object>{},
+    'user_metadata': <String, Object>{},
+  },
+});
+
+/// An access token that expired an hour ago, as Auth's JWT would say.
+String expiredToken(String account) {
+  String part(Object value) =>
+      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  final exp =
+      DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch ~/
+      1000;
+  return '${part({'alg': 'none'})}.${part({'sub': account, 'exp': exp})}.sig';
+}
+
+/// PKCE storage whose removal throws, as device storage can. gotrue's local
+/// sign-out awaits it after removing the session and before it emits
+/// signedOut, so the sign-out throws an error that is not an AuthException.
+class FailingPkceStorage extends GotrueAsyncStorage {
+  @override
+  Future<String?> getItem({required String key}) async => null;
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+  @override
+  Future<void> removeItem({required String key}) async =>
+      throw StateError('storage unavailable');
+}
+
+/// The real repository over a real client whose HTTP is faked. The
+/// delete-account function runs [during] before it answers, so a test can
+/// change the local session while the deletion is in flight. A refresh runs
+/// [duringRefresh] before it answers, so a test can change the local session
+/// while the refresh is in flight, and then returns a session of
+/// [refreshTo], or else of the account whose refresh token was sent, with
+/// the access token `refreshed-<account>`.
+class DeleteHarness {
+  DeleteHarness({
+    this.deleted = true,
+    this.logoutStatus = 204,
+    this.refreshTo,
+    bool pkceFails = false,
+    Future<void> Function(DeleteHarness)? during,
+    Future<void> Function(DeleteHarness)? duringRefresh,
+  }) {
+    client = SupabaseClient(
+      'http://localhost:60421',
+      'public-test-key',
+      authOptions: AuthClientOptions(
+        autoRefreshToken: false,
+        pkceAsyncStorage: pkceFails ? FailingPkceStorage() : null,
+      ),
+      httpClient: MockClient((request) async {
+        if (request.url.path == '/functions/v1/delete-account') {
+          sends.add(request.headers['Authorization'] ?? '');
+          await during?.call(this);
+          return http.Response(
+            jsonEncode({'deleted': deleted}),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/auth/v1/token') {
+          refreshes += 1;
+          await duringRefresh?.call(this);
+          final account =
+              refreshTo ??
+              (jsonDecode(request.body)['refresh_token'] as String).substring(
+                'refresh-'.length,
+              );
+          return http.Response(
+            sessionJson(account, token: 'refreshed-$account'),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/auth/v1/logout') {
+          logouts.add(request.headers['Authorization'] ?? '');
+          return http.Response('', logoutStatus, request: request);
+        }
+        fail('unexpected request ${request.method} ${request.url}');
+      }),
+    );
+    events = client.auth.onAuthStateChange.listen(
+      (state) => _signedOut += state.event == AuthChangeEvent.signedOut ? 1 : 0,
+      onError: (Object _) {},
+    );
+  }
+
+  final bool deleted;
+  final int logoutStatus;
+  final String? refreshTo;
+  late final SupabaseClient client;
+
+  /// The Authorization header of each delete-account request.
+  final List<String> sends = [];
+
+  /// The number of session refreshes sent to Auth.
+  int refreshes = 0;
+
+  /// The Authorization header of each local sign-out sent to Auth.
+  final List<String> logouts = [];
+
+  /// The signedOut events the client has delivered, once pending events have
+  /// arrived. A local sign-out emits one even when there is no session and so
+  /// no request to Auth.
+  Future<int> signedOut() async {
+    await pumpEventQueue();
+    return _signedOut;
+  }
+
+  int _signedOut = 0;
+  late final StreamSubscription<AuthState> events;
+
+  Future<void> signIn(String account, {String? token}) =>
+      client.auth.setInitialSession(sessionJson(account, token: token));
+
+  String? get current => client.auth.currentUser?.id;
 }
