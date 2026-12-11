@@ -15,7 +15,10 @@ class FakeAccountRepository implements AccountRepository {
   @override
   Future<List<String>> deletionBlockers() async => blockers;
   @override
-  Future<void> deleteAccount(String password) async {
+  Future<void> deleteAccount(
+    String password, {
+    required String accountId,
+  }) async {
     deletions++;
   }
 

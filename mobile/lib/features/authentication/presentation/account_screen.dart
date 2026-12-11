@@ -154,9 +154,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   /// Deletes the account of the session this page was built in. The opener,
   /// both dialogs and the step before the send are bound to that session, so
   /// a change, including a return to the same account, never deletes under
-  /// another session. Once the server confirms deletion, cleanup clears only
-  /// accountId's own local stores, whatever session is current. Only
-  /// accountDeleted() and the failure message require the same session.
+  /// another session; the repository also refuses to send unless the
+  /// device's own session is still accountId's. Once the server confirms
+  /// deletion, cleanup clears only accountId's own local stores, whatever
+  /// session is current, and the app is signed out if it still shows
+  /// accountId, in any session. The failure message requires the same
+  /// session.
   Future<void> _delete() async {
     final auth = ref.read(authenticationControllerProvider);
     if (!auth.isCurrentSession(_built)) return;
@@ -206,19 +209,30 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       final drafts = ref.read(expenseDraftStoreProvider);
       final exports = ref.read(exportSharingProvider);
       final preferences = ref.read(devicePreferencesProvider);
-      await ref.read(accountRepositoryProvider).deleteAccount(password);
+      await ref
+          .read(accountRepositoryProvider)
+          .deleteAccount(password, accountId: accountId);
       // Deletion of accountId is confirmed. Its saved payloads are cleared
       // whatever session is current now, including none after the local
       // sign-out that follows deletion; only accountId's keys are touched.
-      try {
-        await operations.write(accountId, []);
-        await drafts.deleteAccount(accountId);
-        await exports.clearAccount(accountId);
-        await preferences.deleteAccount(accountId);
-      } catch (_) {
-        /* encrypted data remains inaccessible to other accounts */
+      // Each step runs even if an earlier one failed. A failed step is not
+      // retried or shown: that store may keep some of accountId's data on
+      // this device.
+      for (final clear in <Future<void> Function()>[
+        () => operations.write(accountId, []),
+        () => drafts.deleteAccount(accountId),
+        () => exports.clearAccount(accountId),
+        () => preferences.deleteAccount(accountId),
+      ]) {
+        try {
+          await clear();
+        } catch (_) {}
       }
-      if (auth.isCurrentSession(session)) auth.accountDeleted();
+      // The local sign-out may not have reached auth: it ends only
+      // accountId's session, and can fail after removing it, sending no
+      // event. Sign out whenever the app still shows accountId, including a
+      // later session of it, but never another account.
+      if (auth.state.user?.id == accountId) auth.accountDeleted();
     } catch (error) {
       if (mounted && auth.isCurrentSession(session)) {
         setState(
