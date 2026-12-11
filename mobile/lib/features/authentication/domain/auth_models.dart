@@ -17,6 +17,13 @@ class AuthSessionEvent {
   const AuthSessionEvent({required this.type, this.user});
 
   final AuthSessionEventType type;
+
+  /// The user of the session the event carries, or else of the session the
+  /// auth source holds when the event is delivered. For [signedOut] a
+  /// non-null user means the source held a session again by then (a stale
+  /// event), and the authentication controller ignores it.
+  ///
+  /// [signedOut]: AuthSessionEventType.signedOut
   final AuthenticatedUser? user;
 }
 

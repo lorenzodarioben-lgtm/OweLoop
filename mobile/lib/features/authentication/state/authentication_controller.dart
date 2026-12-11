@@ -308,6 +308,11 @@ class AuthenticationController extends ChangeNotifier {
   Future<void> _handleAuthEvent(AuthSessionEvent event) async {
     switch (event.type) {
       case AuthSessionEventType.signedOut:
+        // A signedOut event that carries a user was delivered while the auth
+        // source held a session again (a sign-in finished before the late
+        // event). That session's own event sets the state, so this one
+        // must neither sign out nor bump the generation and cancel its load.
+        if (event.user != null) return;
         _generation += 1;
         _setState(const AuthenticationState.signedOut());
       case AuthSessionEventType.passwordRecovery:
