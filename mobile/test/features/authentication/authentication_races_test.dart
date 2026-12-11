@@ -126,4 +126,155 @@ void main() {
       await auth.dispose();
     },
   );
+
+  group('late signed-out event', () {
+    // GoTrue's local sign-out clears its session, awaits storage, then emits
+    // signedOut with whatever session is current by then. A sign-in that
+    // completes during that await makes the repository deliver signedOut
+    // carrying the new account's user, after that account's signedIn.
+    const other = AuthenticatedUser(
+      id: 'other-user',
+      email: 'other@example.test',
+    );
+    final otherProfile = AppProfile(
+      id: other.id,
+      displayName: 'Other',
+      onboardingCompletedAt: DateTime.utc(2026),
+    );
+
+    Future<
+      ({
+        AuthenticationController controller,
+        FakeAuthRepository auth,
+        FakeProfileRepository profiles,
+      })
+    >
+    startAs(AuthenticatedUser user, AppProfile profile) async {
+      final auth = FakeAuthRepository(restoredUser: user);
+      final profiles = FakeProfileRepository(currentProfile: profile);
+      final controller = AuthenticationController(
+        authRepository: auth,
+        profileRepository: profiles,
+      );
+      await controller.initialize();
+      expect(controller.state.status, AuthenticationStatus.authenticated);
+      expect(controller.state.user?.id, user.id);
+      return (controller: controller, auth: auth, profiles: profiles);
+    }
+
+    test('does not sign out the account that signed in meanwhile', () async {
+      final s = await startAs(testUser, completedTestProfile);
+      s.profiles.currentProfile = otherProfile;
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedIn,
+          user: other,
+        ),
+      );
+      await tick();
+      expect(s.controller.state.user?.id, other.id);
+      final session = s.controller.authenticatedSession;
+
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedOut,
+          user: other,
+        ),
+      );
+      await tick();
+
+      expect(s.controller.state.status, AuthenticationStatus.authenticated);
+      expect(s.controller.state.user?.id, other.id);
+      expect(s.controller.state.profile?.id, other.id);
+      expect(s.controller.isCurrentSession(session), isTrue);
+      s.controller.dispose();
+      await s.auth.dispose();
+    });
+
+    test('does not cancel the new account profile load', () async {
+      final s = await startAs(testUser, completedTestProfile);
+      final pending = Completer<AppProfile?>();
+      s.profiles.loadHandler = () => pending.future;
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedIn,
+          user: other,
+        ),
+      );
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.loading);
+
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedOut,
+          user: other,
+        ),
+      );
+      await tick();
+      pending.complete(otherProfile);
+      await tick();
+
+      expect(s.controller.state.status, AuthenticationStatus.authenticated);
+      expect(s.controller.state.user?.id, other.id);
+      s.controller.dispose();
+      await s.auth.dispose();
+    });
+
+    test('a signed-out event without a current user still signs out', () async {
+      final s = await startAs(testUser, completedTestProfile);
+      final pending = Completer<AppProfile?>();
+      s.profiles.loadHandler = () => pending.future;
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedIn,
+          user: other,
+        ),
+      );
+      await tick();
+
+      s.auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.signedOut);
+      expect(s.controller.state.user, isNull);
+      expect(s.controller.authenticatedSession, isNull);
+
+      pending.complete(otherProfile);
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.signedOut);
+      s.controller.dispose();
+      await s.auth.dispose();
+    });
+
+    test('sign-out then sign-in as the same account stays signed in', () async {
+      final s = await startAs(testUser, completedTestProfile);
+      s.auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.signedOut);
+
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedIn,
+          user: testUser,
+        ),
+      );
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.authenticated);
+
+      s.auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedOut,
+          user: testUser,
+        ),
+      );
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.authenticated);
+      expect(s.controller.state.user?.id, testUser.id);
+
+      s.auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+      await tick();
+      expect(s.controller.state.status, AuthenticationStatus.signedOut);
+      s.controller.dispose();
+      await s.auth.dispose();
+    });
+  });
 }
