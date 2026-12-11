@@ -8,8 +8,16 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $windowsHost = $env:OS -eq 'Windows_NT'
-$npmCommand = if ($windowsHost) { 'npm.cmd' } else { 'npm' }
-$npxCommand = if ($windowsHost) { 'npx.cmd' } else { 'npx' }
+function Resolve-NodeCommand {
+    param([string]$Name)
+    if (-not $windowsHost) { return $Name }
+    # First .cmd/.exe in PATH order; some Node version managers ship only npm.exe/npx.exe.
+    $found = Get-Command -Name $Name -CommandType Application -All -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.cmd', '.exe' } | Select-Object -First 1
+    if ($found) { return $found.Name }
+    throw "Cannot find $Name.cmd or $Name.exe on PATH; install Node.js or add its directory to PATH."
+}
+$npmCommand = Resolve-NodeCommand 'npm'
+$npxCommand = Resolve-NodeCommand 'npx'
 $flutterCommand = if ($windowsHost) { 'flutter.bat' } else { 'flutter' }
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $projectId = 'oweloop-check-' + [guid]::NewGuid().ToString('N').Substring(0, 10)
