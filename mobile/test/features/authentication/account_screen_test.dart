@@ -18,8 +18,10 @@ class FakeAccountRepository implements AccountRepository {
   Future<void> deleteAccount(
     String password, {
     required String accountId,
+    required Future<void> Function() onDeletionConfirmed,
   }) async {
     deletions++;
+    await onDeletionConfirmed();
   }
 
   @override

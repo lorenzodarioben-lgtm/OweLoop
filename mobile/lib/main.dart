@@ -3,10 +3,11 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'app/app_bootstrap.dart';
+import 'app/app_root.dart';
 import 'core/config/app_environment.dart';
 import 'core/errors/app_configuration_exception.dart';
 import 'core/errors/development_error_app.dart';
+import 'core/operations/deleted_account_cleanup.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +24,7 @@ Future<void> main() async {
       ),
     );
 
-    runApp(const ProviderScope(child: OweLoopBootstrap()));
+    runApp(appRoot(container: createAppContainer()));
   } on AppConfigurationException catch (error) {
     runApp(ProviderScope(child: DevelopmentErrorApp(message: error.message)));
   } catch (error) {

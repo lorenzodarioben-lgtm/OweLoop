@@ -7,7 +7,15 @@ abstract interface class AccountRepository {
 
   /// Deletes [accountId], the account the caller confirmed, only while it
   /// is the device's current session; otherwise sends nothing and throws.
-  Future<void> deleteAccount(String password, {required String accountId});
+  /// Once the server confirms the deletion, and before any local sign-out,
+  /// awaits [onDeletionConfirmed]; an error it throws is ignored, because
+  /// the deletion stays confirmed. Returns normally only after a confirmed
+  /// deletion; any other outcome throws without calling it.
+  Future<void> deleteAccount(
+    String password, {
+    required String accountId,
+    required Future<void> Function() onDeletionConfirmed,
+  });
 }
 
 class SupabaseAccountRepository implements AccountRepository {
@@ -30,6 +38,7 @@ class SupabaseAccountRepository implements AccountRepository {
   Future<void> deleteAccount(
     String password, {
     required String accountId,
+    required Future<void> Function() onDeletionConfirmed,
   }) async {
     // The function deletes whichever account the sent token authenticates.
     // The caller confirmed accountId, but the device's session can change
@@ -61,10 +70,15 @@ class SupabaseAccountRepository implements AccountRepository {
         response.data['deleted'] != true) {
       throw const AccountOperationException(_notConfirmed);
     }
+    // Before the sign-out, so that what the callback persists is not lost
+    // to an app exit during the sign-out.
+    try {
+      await onDeletionConfirmed();
+    } catch (_) {}
     // Auth may already have removed the server session. Clear the local copy
     // only while it still belongs to the deleted account: a local sign-out
     // ends whichever session is current, and another account may have
-    // signed in while the deletion was in flight.
+    // signed in while the deletion or the callback was in flight.
     if (client.auth.currentUser?.id != accountId) return;
     // The deletion is confirmed, and that is what this method reports. gotrue
     // removes the local session before anything here can throw: Auth
