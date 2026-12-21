@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/features/authentication/data/account_repository.dart';
 
@@ -25,16 +27,124 @@ Future<DeleteHarness> start(
 
 final notConfirmed = throwsA(isA<AccountOperationException>());
 
+/// Waits until the deletion has called its confirmation callback, then lets
+/// any work the repository did not wait for run.
+Future<void> untilConfirming(DeleteHarness harness) async {
+  for (var i = 0; i < 100 && harness.confirmations.isEmpty; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(harness.confirmations, hasLength(1));
+  await pumpEventQueue();
+}
+
 void main() {
   test('a confirmed deletion signs the deleted account out locally', () async {
     final harness = await start(DeleteHarness(), addTearDown);
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.sends, ['Bearer token-$accountA']);
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
     expect(await harness.signedOut(), 1);
+  });
+
+  // The callback persists the cleanup record. If it ran after the sign-out,
+  // an app exit during the sign-out would leave a confirmed deletion with
+  // nothing to retry its cleanup.
+  test('the confirmation callback runs once, after the server confirms and '
+      'before any sign-out', () async {
+    final harness = await start(DeleteHarness(), addTearDown);
+    final sendsSeen = <List<String>>[];
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: () {
+        sendsSeen.add(List.of(harness.sends));
+        return harness.confirmed();
+      },
+    );
+    expect(sendsSeen, [
+      ['Bearer token-$accountA'],
+    ]);
+    expect(harness.confirmations, [(accountA, 0)]);
+    expect(harness.current, isNull);
+    expect(harness.logouts, ['Bearer token-$accountA']);
+  });
+
+  // The callback persists the cleanup record across an await. A sign-out
+  // that started before it finished would race that write.
+  test('the sign-out waits for the confirmation callback to finish', () async {
+    final harness = await start(DeleteHarness(), addTearDown);
+    final release = Completer<void>();
+    harness.whileConfirming = (_) => release.future;
+    final deletion = SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
+    await untilConfirming(harness);
+    final logoutsWhileHeld = List.of(harness.logouts);
+    final currentWhileHeld = harness.current;
+    release.complete();
+    await deletion;
+    expect(harness.confirmations, [(accountA, 0)]);
+    expect(logoutsWhileHeld, isEmpty);
+    expect(currentWhileHeld, accountA);
+    expect(harness.confirmationsFinished, [(accountA, 0)]);
+    expect(harness.logouts, ['Bearer token-$accountA']);
+    expect(harness.current, isNull);
+  });
+
+  test('another account signed in while the confirmation callback is '
+      'pending stays signed in', () async {
+    final harness = await start(DeleteHarness(), addTearDown);
+    final release = Completer<void>();
+    harness.whileConfirming = (_) => release.future;
+    final deletion = SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
+    await untilConfirming(harness);
+    final logoutsWhileHeld = List.of(harness.logouts);
+    await harness.signIn(accountB);
+    release.complete();
+    await deletion;
+    expect(logoutsWhileHeld, isEmpty);
+    expect(harness.confirmationsFinished, [(accountB, 0)]);
+    expect(harness.current, accountB);
+    expect(harness.logouts, isEmpty);
+  });
+
+  test('another account signed in while the callback runs stays signed '
+      'in', () async {
+    final harness = await start(DeleteHarness(), addTearDown);
+    harness.whileConfirming = (h) => h.signIn(accountB);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
+    expect(harness.confirmations, [(accountA, 0)]);
+    expect(harness.current, accountB);
+    expect(harness.logouts, isEmpty);
+  });
+
+  test('a callback that throws does not undo the confirmed deletion, and the '
+      'deleted account is still signed out', () async {
+    final harness = await start(DeleteHarness(), addTearDown);
+    harness.whileConfirming = (_) async => throw StateError('disk failure');
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
+    expect(harness.confirmations, [(accountA, 0)]);
+    expect(harness.current, isNull);
+    expect(harness.logouts, ['Bearer token-$accountA']);
   });
 
   // gotrue rethrows these from the local sign-out after it has removed the
@@ -46,9 +156,11 @@ void main() {
         DeleteHarness(logoutStatus: status),
         addTearDown,
       );
-      await SupabaseAccountRepository(
-        harness.client,
-      ).deleteAccount('secret', accountId: accountA);
+      await SupabaseAccountRepository(harness.client).deleteAccount(
+        'secret',
+        accountId: accountA,
+        onDeletionConfirmed: harness.confirmed,
+      );
       expect(harness.current, isNull);
       expect(harness.logouts, ['Bearer token-$accountA']);
     });
@@ -57,9 +169,11 @@ void main() {
   test('a confirmed deletion completes when the local sign-out throws a '
       'non-Auth error', () async {
     final harness = await start(DeleteHarness(pkceFails: true), addTearDown);
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.sends, ['Bearer token-$accountA']);
     expect(harness.current, isNull);
   });
@@ -67,9 +181,11 @@ void main() {
   test('a switch to another account between the read and the send still '
       'sends the deleted account\'s token', () async {
     final harness = await start(DeleteHarness(), addTearDown);
-    final deletion = SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    final deletion = SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     await harness.signIn(accountB);
     await deletion;
     expect(harness.sends, ['Bearer token-$accountA']);
@@ -80,9 +196,11 @@ void main() {
   test('an expired session refreshed for the same account sends the '
       'refreshed token', () async {
     final harness = await start(DeleteHarness(), addTearDown, expired: true);
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.refreshes, 1);
     expect(harness.sends, ['Bearer refreshed-$accountA']);
     expect(harness.current, isNull);
@@ -97,9 +215,11 @@ void main() {
         expired: true,
       );
       await expectLater(
-        SupabaseAccountRepository(
-          harness.client,
-        ).deleteAccount('secret', accountId: accountA),
+        SupabaseAccountRepository(harness.client).deleteAccount(
+          'secret',
+          accountId: accountA,
+          onDeletionConfirmed: harness.confirmed,
+        ),
         notConfirmed,
       );
       expect(harness.sends, isEmpty);
@@ -114,9 +234,11 @@ void main() {
       addTearDown,
       expired: true,
     );
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.refreshes, 1);
     expect(harness.sends, ['Bearer refreshed-$accountA']);
     expect(harness.logouts, isEmpty);
@@ -129,9 +251,11 @@ void main() {
       DeleteHarness(during: (h) => h.signIn(accountB)),
       addTearDown,
     );
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.current, accountB);
     expect(harness.logouts, isEmpty);
   });
@@ -147,9 +271,11 @@ void main() {
       ),
       addTearDown,
     );
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
   });
@@ -160,9 +286,11 @@ void main() {
       DeleteHarness(during: (h) => h.client.auth.signOut()),
       addTearDown,
     );
-    await SupabaseAccountRepository(
-      harness.client,
-    ).deleteAccount('secret', accountId: accountA);
+    await SupabaseAccountRepository(harness.client).deleteAccount(
+      'secret',
+      accountId: accountA,
+      onDeletionConfirmed: harness.confirmed,
+    );
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
     expect(await harness.signedOut(), 1, reason: 'only the in-flight sign-out');
@@ -174,9 +302,11 @@ void main() {
     final harness = await start(DeleteHarness(), addTearDown);
     await harness.signIn(accountB);
     await expectLater(
-      SupabaseAccountRepository(
-        harness.client,
-      ).deleteAccount('secret', accountId: accountA),
+      SupabaseAccountRepository(harness.client).deleteAccount(
+        'secret',
+        accountId: accountA,
+        onDeletionConfirmed: harness.confirmed,
+      ),
       notConfirmed,
     );
     expect(harness.sends, isEmpty);
@@ -190,9 +320,11 @@ void main() {
     final harness = await start(DeleteHarness(), addTearDown, signIn: false);
     await harness.signIn(accountB, token: expiredToken(accountB));
     await expectLater(
-      SupabaseAccountRepository(
-        harness.client,
-      ).deleteAccount('secret', accountId: accountA),
+      SupabaseAccountRepository(harness.client).deleteAccount(
+        'secret',
+        accountId: accountA,
+        onDeletionConfirmed: harness.confirmed,
+      ),
       notConfirmed,
     );
     expect(harness.refreshes, 0);
@@ -203,9 +335,11 @@ void main() {
   test('no local session sends nothing', () async {
     final harness = await start(DeleteHarness(), addTearDown, signIn: false);
     await expectLater(
-      SupabaseAccountRepository(
-        harness.client,
-      ).deleteAccount('secret', accountId: accountA),
+      SupabaseAccountRepository(harness.client).deleteAccount(
+        'secret',
+        accountId: accountA,
+        onDeletionConfirmed: harness.confirmed,
+      ),
       notConfirmed,
     );
     expect(harness.sends, isEmpty);
@@ -216,11 +350,14 @@ void main() {
   test('an unconfirmed deletion keeps the session and throws', () async {
     final harness = await start(DeleteHarness(deleted: false), addTearDown);
     await expectLater(
-      SupabaseAccountRepository(
-        harness.client,
-      ).deleteAccount('secret', accountId: accountA),
+      SupabaseAccountRepository(harness.client).deleteAccount(
+        'secret',
+        accountId: accountA,
+        onDeletionConfirmed: harness.confirmed,
+      ),
       notConfirmed,
     );
+    expect(harness.confirmations, isEmpty);
     expect(harness.current, accountA);
     expect(harness.logouts, isEmpty);
   });

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:oweloop/core/operations/deleted_account_cleanup_store.dart';
 import 'package:oweloop/core/operations/export_sharing.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
 import 'package:oweloop/core/operations/pending_financial_operations.dart';
@@ -14,6 +15,7 @@ import 'package:oweloop/features/authentication/domain/auth_models.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 
 import 'authentication_fakes.dart';
+import 'deleted_account_cleanup_fakes.dart';
 
 import 'device_preferences_fakes.dart';
 import 'dialog_session_fakes.dart';
@@ -45,6 +47,17 @@ class RecordingAccountRepository implements AccountRepository {
   /// throws its error if it completed with one.
   Completer<void>? holdDelete;
 
+  /// The next deletion returns normally without calling the confirmation
+  /// callback, which the real repository never does. Ignored, and not reset,
+  /// when [real] is set or [holdDelete] fails.
+  bool returnsUnconfirmed = false;
+
+  /// The next deletion calls the confirmation callback and then throws this,
+  /// with no sign-out, which the real repository never does. Ignored, and
+  /// not reset, when [real] or [returnsUnconfirmed] is set or [holdDelete]
+  /// fails.
+  Object? throwsAfterConfirming;
+
   @override
   Future<List<String>> deletionBlockers() async => blockers;
 
@@ -55,6 +68,7 @@ class RecordingAccountRepository implements AccountRepository {
   Future<void> deleteAccount(
     String password, {
     required String accountId,
+    required Future<void> Function() onDeletionConfirmed,
   }) async {
     log.record('delete-account');
     expectedAccounts.add(accountId);
@@ -64,8 +78,26 @@ class RecordingAccountRepository implements AccountRepository {
     if (hold != null) await hold.future;
     final real = this.real;
     if (real != null) {
-      return real.deleteAccount(password, accountId: accountId);
+      return real.deleteAccount(
+        password,
+        accountId: accountId,
+        onDeletionConfirmed: onDeletionConfirmed,
+      );
     }
+    if (returnsUnconfirmed) {
+      returnsUnconfirmed = false;
+      return;
+    }
+    final thrown = throwsAfterConfirming;
+    if (thrown != null) {
+      throwsAfterConfirming = null;
+      await onDeletionConfirmed();
+      throw thrown;
+    }
+    // Confirmed: as the real repository does, before any sign-out.
+    try {
+      await onDeletionConfirmed();
+    } catch (_) {}
     if (localSignOutFails || deleted == null) return;
     if (log.account?.call() != deleted) return;
     auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
@@ -159,6 +191,7 @@ class AccountDeleteFakes {
       exports = RecordingExportSharing(app.log),
       preferences = RecordingDevicePreferences(app.log) {
     app.overrides.addAll([
+      deletedAccountCleanupStoreProvider.overrideWithValue(records),
       accountRepositoryProvider.overrideWithValue(account),
       financialOperationStoreProvider.overrideWithValue(operations),
       exportSharingProvider.overrideWithValue(exports),
@@ -170,6 +203,9 @@ class AccountDeleteFakes {
   final RecordingOperationStore operations;
   final RecordingExportSharing exports;
   final RecordingDevicePreferences preferences;
+
+  /// Cleanup records; they write nothing to the call log.
+  final records = MemoryDeletedAccountCleanupStore();
 }
 
 /// A stored session for [account]; its access token is `token-<account>`,
@@ -266,8 +302,14 @@ class DeleteHarness {
           logouts.add(request.headers['Authorization'] ?? '');
           return http.Response('', logoutStatus, request: request);
         }
-        fail('unexpected request ${request.method} ${request.url}');
+        // Recorded rather than thrown: the repository catches every error
+        // around its sign-out, so a thrown test failure would be swallowed.
+        unexpected.add('${request.method} ${request.url}');
+        return http.Response('', 500, request: request);
       }),
+    );
+    addTearDown(
+      () => expect(unexpected, isEmpty, reason: 'requests nothing answers'),
     );
     events = client.auth.onAuthStateChange.listen(
       (state) => _signedOut += state.event == AuthChangeEvent.signedOut ? 1 : 0,
@@ -280,11 +322,37 @@ class DeleteHarness {
   final String? refreshTo;
   late final SupabaseClient client;
 
+  /// Each request the harness does not model. The test that built the
+  /// harness fails at its tear-down unless this is empty.
+  final List<String> unexpected = [];
+
   /// The Authorization header of each delete-account request.
   final List<String> sends = [];
 
   /// The number of session refreshes sent to Auth.
   int refreshes = 0;
+
+  /// For each run of [confirmed]: the account signed in, and the number of
+  /// sign-outs sent to Auth, when it started.
+  final List<(String?, int)> confirmations = [];
+
+  /// For each run of [confirmed]: the account signed in, and the number of
+  /// sign-outs sent to Auth, when it finished, including by throwing.
+  final List<(String?, int)> confirmationsFinished = [];
+
+  /// Runs inside [confirmed], after its start is recorded and before its
+  /// finish is.
+  Future<void> Function(DeleteHarness)? whileConfirming;
+
+  /// The repository's confirmation callback.
+  Future<void> confirmed() async {
+    confirmations.add((current, logouts.length));
+    try {
+      await whileConfirming?.call(this);
+    } finally {
+      confirmationsFinished.add((current, logouts.length));
+    }
+  }
 
   /// The Authorization header of each local sign-out sent to Auth.
   final List<String> logouts = [];

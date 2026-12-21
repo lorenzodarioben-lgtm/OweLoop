@@ -7,10 +7,9 @@ import '../data/account_repository.dart';
 import 'authenticated_dialog.dart';
 import '../state/authentication_providers.dart';
 import '../validation/auth_validators.dart';
-import '../../../core/operations/financial_operations_providers.dart';
-import '../../expenses/data/expense_draft_store.dart';
+import '../../../core/operations/deleted_account_cleanup.dart';
+import '../../../core/operations/deleted_account_cleanup_notice.dart';
 import '../../../core/operations/export_sharing.dart';
-import '../data/device_preferences.dart';
 import 'device_settings_section.dart';
 
 class AccountScreen extends ConsumerStatefulWidget {
@@ -156,7 +155,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   /// a change, including a return to the same account, never deletes under
   /// another session; the repository also refuses to send unless the
   /// device's own session is still accountId's. Once the server confirms
-  /// deletion, cleanup clears only accountId's own local stores, whatever
+  /// deletion, and before the device's sign-out, cleanup records
+  /// accountId; it then clears only accountId's own local stores, whatever
   /// session is current, and the app is signed out if it still shows
   /// accountId, in any session. The failure message requires the same
   /// session.
@@ -205,29 +205,36 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       }
       // Read before the send: a successful deletion signs this device out,
       // which can dispose this page before the cleanup below runs.
-      final operations = ref.read(financialOperationStoreProvider);
-      final drafts = ref.read(expenseDraftStoreProvider);
-      final exports = ref.read(exportSharingProvider);
-      final preferences = ref.read(devicePreferencesProvider);
-      await ref
-          .read(accountRepositoryProvider)
-          .deleteAccount(password, accountId: accountId);
+      final cleanup = ref.read(deletedAccountCleanupProvider);
+      final notice = ref.read(deletedAccountCleanupNoticeProvider);
+      // Only the repository's confirmation sets these, before it signs out,
+      // so an unconfirmed or unknown deletion records and clears nothing.
+      var confirmed = false;
+      var recorded = false;
+      try {
+        await ref
+            .read(accountRepositoryProvider)
+            .deleteAccount(
+              password,
+              accountId: accountId,
+              onDeletionConfirmed: () async {
+                confirmed = true;
+                recorded = await cleanup.record(accountId);
+              },
+            );
+      } catch (_) {
+        if (!confirmed) rethrow;
+      }
+      if (!confirmed) {
+        throw const AccountOperationException('Deletion is not confirmed.');
+      }
       // Deletion of accountId is confirmed. Its saved payloads are cleared
       // whatever session is current now, including none after the local
       // sign-out that follows deletion; only accountId's keys are touched.
-      // Each step runs even if an earlier one failed. A failed step is not
-      // retried or shown: that store may keep some of accountId's data on
-      // this device.
-      for (final clear in <Future<void> Function()>[
-        () => operations.write(accountId, []),
-        () => drafts.deleteAccount(accountId),
-        () => exports.clearAccount(accountId),
-        () => preferences.deleteAccount(accountId),
-      ]) {
-        try {
-          await clear();
-        } catch (_) {}
-      }
+      // A failed step is retried at the next app start if the record was
+      // written; otherwise the app-wide notice offers a retry. Neither
+      // throws.
+      await notice.cleanUp(accountId, recorded: recorded);
       // The local sign-out may not have reached auth: it ends only
       // accountId's session, and can fail after removing it, sending no
       // event. Sign out whenever the app still shows accountId, including a
