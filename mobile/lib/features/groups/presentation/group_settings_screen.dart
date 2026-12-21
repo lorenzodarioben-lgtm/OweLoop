@@ -311,11 +311,18 @@ class _SettingsContent extends StatelessWidget {
             subtitle: Text(member.isGuest ? 'Guest' : member.role.label),
             trailing: canManage && member.role != GroupRole.owner
                 ? PopupMenuButton<_MemberAction>(
-                    // The session token and member id remount the button, so a
-                    // menu opened in an earlier session, or on a row another
-                    // member has since moved into, completes without a
-                    // callback.
-                    key: ValueKey((session, member.id)),
+                    // The session token, member id and every input the item
+                    // list reads remount the button, so a menu opened in an
+                    // earlier session, on a row another member has since
+                    // moved into, or before a role, claim or ownership change
+                    // completes without a callback.
+                    key: ValueKey((
+                      session,
+                      member.id,
+                      member.role,
+                      member.isGuest,
+                      isOwner,
+                    )),
                     onSelected: (action) =>
                         onMemberAction(controller, member, action),
                     itemBuilder: (_) => [

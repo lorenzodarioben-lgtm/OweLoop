@@ -121,7 +121,114 @@ final shiftCases = [
   ),
 ];
 
+/// A refresh in the same session that keeps every row in place but changes
+/// what [menuCase]'s open menu should offer.
+class ChangeCase {
+  const ChangeCase({
+    required this.name,
+    required this.menuCase,
+    required this.group,
+    required this.rows,
+    required this.freshItems,
+  });
+
+  final String name;
+  final MenuCase menuCase;
+
+  /// The group and members the refresh loads.
+  final AppGroup group;
+  final List<GroupMember> rows;
+
+  /// The items a menu opened after the refresh offers on the same row.
+  final List<String> freshItems;
+}
+
+const rileyAdmin = GroupMember(
+  id: 'riley-member',
+  displayName: 'Riley',
+  role: GroupRole.admin,
+  userId: '33333333-3333-3333-3333-333333333333',
+);
+
+const averyMember = GroupMember(
+  id: 'avery-member',
+  displayName: 'Avery',
+  role: GroupRole.member,
+  userId: '44444444-4444-4444-4444-444444444444',
+);
+
+/// Morgan after the claim: the same member id, now linked to an account.
+const morganClaimed = GroupMember(
+  id: 'guest-member',
+  displayName: 'Morgan',
+  role: GroupRole.member,
+  userId: '55555555-5555-5555-5555-555555555555',
+);
+
+final changeCases = [
+  ChangeCase(
+    name: 'Riley is made an admin elsewhere',
+    menuCase: cases[0],
+    group: testGroup,
+    rows: const [testOwnerMember, testGuestMember, rileyAdmin, avery],
+    freshItems: const [
+      'Remove admin role',
+      'Transfer ownership',
+      'Remove member',
+    ],
+  ),
+  ChangeCase(
+    name: 'Avery loses the admin role elsewhere',
+    menuCase: cases[1],
+    group: testGroup,
+    rows: const [testOwnerMember, testGuestMember, riley, averyMember],
+    freshItems: const ['Make admin', 'Transfer ownership', 'Remove member'],
+  ),
+  ChangeCase(
+    name: 'Morgan claims the guest place',
+    menuCase: cases[4],
+    group: testGroup,
+    rows: const [testOwnerMember, morganClaimed, riley, avery],
+    freshItems: const ['Make admin', 'Transfer ownership', 'Remove member'],
+  ),
+  // Ownership moves to Avery from another device: the viewer is now an
+  // admin, still allowed to manage, so Riley keeps a menu with fewer items.
+  ChangeCase(
+    name: 'the viewer hands ownership to Avery elsewhere',
+    menuCase: cases[0],
+    group: AppGroup(
+      id: testGroup.id,
+      name: testGroup.name,
+      currencyCode: testGroup.currencyCode,
+      currentUserRole: GroupRole.admin,
+    ),
+    rows: const [
+      GroupMember(
+        id: 'owner-member',
+        displayName: 'Taylor',
+        role: GroupRole.admin,
+        userId: '11111111-1111-1111-1111-111111111111',
+      ),
+      testGuestMember,
+      riley,
+      GroupMember(
+        id: 'avery-member',
+        displayName: 'Avery',
+        role: GroupRole.owner,
+        userId: '44444444-4444-4444-4444-444444444444',
+      ),
+    ],
+    freshItems: const ['Remove member'],
+  ),
+];
+
 final popupItems = find.byWidgetPredicate((widget) => widget is PopupMenuItem);
+
+/// The text of each item in the open menu, top to bottom.
+List<String?> openItemTexts(WidgetTester tester) => [
+  for (final item in tester.widgetList<PopupMenuItem<Object?>>(popupItems))
+    (item.child as Text?)?.data,
+];
 
 Future<SessionApp> startOnSettings(
   WidgetTester tester, {
@@ -285,6 +392,44 @@ void main() {
       await chooseFresh(tester, menuCase);
       expect(app.log.calls, ['${menuCase.action}:${testUser.id}']);
       expect(shift.target(app.groups), shift.opened.id);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Same session and the same row: only what the menu should offer changes.
+  for (final change in changeCases) {
+    final menuCase = change.menuCase;
+    testWidgets('${menuCase.item} picked from ${menuCase.row}\'s menu after '
+        '${change.name} does nothing', (tester) async {
+      final app = await startOnSettings(tester);
+      final slot = tester.getTopLeft(
+        find.widgetWithText(ListTile, menuCase.row),
+      );
+      final item = await openMenu(tester, menuCase);
+      app.groups.groupsById[testGroup.id] = change.group;
+      app.groups.membersByGroupId[testGroup.id] = change.rows;
+      await app.container
+          .read(groupDetailControllerProvider(testGroup.id))
+          .load();
+      await tester.pump();
+      // The refresh landed on the same row, and the open menu still takes
+      // the tap below.
+      expect(
+        tester.getTopLeft(find.widgetWithText(ListTile, menuCase.row)),
+        slot,
+      );
+      expect(item.hitTestable(), findsOneWidget);
+      await tester.tap(item, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(app.log.calls, isEmpty, reason: 'sent from the old menu');
+      expect(find.byType(AlertDialog), findsNothing, reason: 'opened from it');
+      expect(popupItems, findsNothing, reason: 'the old menu stayed open');
+      expect(find.text('Group settings'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // A fresh menu on the same row offers what the refreshed state allows.
+      await tester.tap(memberMenu(menuCase.row));
+      await tester.pumpAndSettle();
+      expect(openItemTexts(tester), change.freshItems);
       expect(tester.takeException(), isNull);
     });
   }
