@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
 import 'package:oweloop/core/operations/pending_financial_operations.dart';
 import 'package:oweloop/core/operations/pending_operations_screen.dart';
+import 'package:oweloop/features/authentication/state/authentication_providers.dart';
+
+import '../../fakes/session_fakes.dart';
 
 class ScreenStore implements FinancialOperationStore {
   List<PendingFinancialOperation> records = [
@@ -72,6 +75,19 @@ class ScreenTransport implements FinancialOperationTransport {
   ) async => {'id': 'expense'};
 }
 
+/// The screen for a signed-in user, over [service].
+Widget signedInScreen(PendingFinancialOperations service) {
+  final session = Session();
+  return ProviderScope(
+    overrides: [
+      authRepositoryProvider.overrideWithValue(session.auth),
+      profileRepositoryProvider.overrideWithValue(session.profiles),
+      pendingFinancialOperationsProvider.overrideWithValue(service),
+    ],
+    child: const MaterialApp(home: PendingOperationsScreen()),
+  );
+}
+
 void main() {
   testWidgets(
     'phone-sized recovery remains readable and checks authoritative status',
@@ -86,14 +102,7 @@ void main() {
         transport: transport,
         currentAccountId: () => 'owner',
       );
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            pendingFinancialOperationsProvider.overrideWithValue(service),
-          ],
-          child: const MaterialApp(home: PendingOperationsScreen()),
-        ),
-      );
+      await tester.pumpWidget(signedInScreen(service));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final action = find.text('Check status');
@@ -117,14 +126,7 @@ void main() {
       transport: ScreenTransport(),
       currentAccountId: () => 'owner',
     );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          pendingFinancialOperationsProvider.overrideWithValue(service),
-        ],
-        child: const MaterialApp(home: PendingOperationsScreen()),
-      ),
-    );
+    await tester.pumpWidget(signedInScreen(service));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('Saved submissions could not be loaded'),
