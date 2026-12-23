@@ -69,20 +69,23 @@ void main() {
 
   group('upload maps only the marked gateway rejection', () {
     final upload = ReceiptUpload(id: 'id', bytes: pdf, mime: 'application/pdf');
-    Future<void> respond(int status, String body, {String? type}) =>
-        SupabaseReceiptsRepository(
-          SupabaseClient(
-            'http://localhost:54321',
-            'public-anon-key',
-            httpClient: MockClient(
-              (request) async => http.Response(
-                body,
-                status,
-                headers: {'content-type': type ?? 'application/json'},
-              ),
-            ),
+    Future<void> respond(int status, String body, {String? type}) {
+      final client = SupabaseClient(
+        'http://localhost:54321',
+        'public-anon-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+        httpClient: MockClient(
+          (request) async => http.Response(
+            body,
+            status,
+            headers: {'content-type': type ?? 'application/json'},
           ),
-        ).upload('expense', upload);
+        ),
+      );
+      addTearDown(client.dispose);
+      return SupabaseReceiptsRepository(client).upload('expense', upload);
+    }
+
     const marked = '{"error":"Choose a file.","code":"receipt_rejected"}';
 
     test('a 400 with the marker is a rejection', () async {
