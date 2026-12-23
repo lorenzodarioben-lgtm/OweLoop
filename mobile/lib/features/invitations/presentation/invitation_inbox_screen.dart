@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../authentication/state/authentication_providers.dart';
 import '../../groups/state/groups_providers.dart';
 import '../domain/invitation_models.dart';
 import '../state/invitations_providers.dart';
@@ -13,13 +14,15 @@ class InvitationInboxScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     GroupInvitation invitation,
+    bool Function() live,
   ) async {
+    if (!live()) return;
     final accepted = await ref
         .read(invitationInboxControllerProvider)
         .accept(invitation.id);
-    if (!accepted || !context.mounted) return;
+    if (!accepted || !live()) return;
     await ref.read(groupsControllerProvider).refresh();
-    if (context.mounted) {
+    if (context.mounted && live()) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('You joined ${invitation.groupName}.')),
       );
@@ -30,15 +33,27 @@ class InvitationInboxScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(invitationInboxControllerProvider).state;
     final controller = ref.read(invitationInboxControllerProvider);
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
+    // Whether the session this page was built in is still current. A tap can
+    // arrive after a change but before the redraw, including A to B to A.
+    bool live() =>
+        context.mounted &&
+        ref.read(authenticationControllerProvider).isCurrentSession(built);
+    Future<void> refresh() async {
+      if (live()) await controller.refresh();
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Invitations'),
         actions: [
           IconButton(
             tooltip: 'Refresh invitations',
-            onPressed: state.pendingActionId == null
-                ? controller.refresh
-                : null,
+            onPressed: state.pendingActionId == null ? refresh : null,
             icon: state.isRefreshing
                 ? const SizedBox(
                     height: 18,
@@ -59,10 +74,10 @@ class InvitationInboxScreen extends ConsumerWidget {
             _InboxMessage(
               message:
                   state.errorMessage ?? 'Check your connection and try again.',
-              onRetry: controller.refresh,
+              onRetry: refresh,
             ),
           _ => RefreshIndicator(
-            onRefresh: controller.refresh,
+            onRefresh: refresh,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
@@ -92,8 +107,10 @@ class InvitationInboxScreen extends ConsumerWidget {
                     _InvitationCard(
                       invitation: invitation,
                       isPending: state.pendingActionId == invitation.id,
-                      onAccept: () => _accept(context, ref, invitation),
-                      onDecline: () => controller.decline(invitation.id),
+                      onAccept: () => _accept(context, ref, invitation, live),
+                      onDecline: () {
+                        if (live()) controller.decline(invitation.id);
+                      },
                     ),
               ],
             ),
