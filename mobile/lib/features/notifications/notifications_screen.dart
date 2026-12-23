@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/router.dart';
+import '../authentication/state/authentication_providers.dart';
 import 'notifications.dart';
 
 class NotificationsScreen extends ConsumerWidget {
@@ -9,13 +10,25 @@ class NotificationsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.watch(notificationsControllerProvider);
+    // The session this page was built in. Every action below checks it, so one
+    // delivered after a change, before the page is rebuilt, does nothing.
+    final built = ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
+    bool builtSessionIsCurrent() =>
+        ref.read(authenticationControllerProvider).isCurrentSession(built);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
           IconButton(
             tooltip: 'Refresh notifications',
-            onPressed: () => controller.load(),
+            onPressed: () {
+              if (!builtSessionIsCurrent()) return;
+              controller.load();
+            },
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -25,7 +38,10 @@ class NotificationsScreen extends ConsumerWidget {
           SwitchListTile(
             title: const Text('Unread only'),
             value: controller.unreadOnly,
-            onChanged: controller.filter,
+            onChanged: (unread) {
+              if (!builtSessionIsCurrent()) return;
+              controller.filter(unread);
+            },
           ),
           if (controller.loading) const LinearProgressIndicator(),
           if (controller.error != null)
@@ -35,7 +51,10 @@ class NotificationsScreen extends ConsumerWidget {
             ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () => controller.load(),
+              onRefresh: () async {
+                if (!builtSessionIsCurrent()) return;
+                await controller.load();
+              },
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(20),
@@ -46,7 +65,10 @@ class NotificationsScreen extends ConsumerWidget {
                         ? TextButton(
                             onPressed: controller.loading
                                 ? null
-                                : () => controller.load(more: true),
+                                : () {
+                                    if (!builtSessionIsCurrent()) return;
+                                    controller.load(more: true);
+                                  },
                             child: const Text('Load older activity'),
                           )
                         : Padding(
@@ -78,6 +100,7 @@ class NotificationsScreen extends ConsumerWidget {
                           children: [
                             TextButton(
                               onPressed: () {
+                                if (!builtSessionIsCurrent()) return;
                                 final path = switch (item.kind) {
                                   'invitation' => AppRoutes.invitations,
                                   'guest_claim' => AppRoutes.guestClaims,
@@ -100,7 +123,10 @@ class NotificationsScreen extends ConsumerWidget {
                               TextButton(
                                 onPressed: controller.marking.contains(item.key)
                                     ? null
-                                    : () => controller.markRead(item.key),
+                                    : () {
+                                        if (!builtSessionIsCurrent()) return;
+                                        controller.markRead(item.key);
+                                      },
                                 child: const Text('Mark read'),
                               ),
                           ],

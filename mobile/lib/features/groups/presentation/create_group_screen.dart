@@ -9,6 +9,7 @@ import '../validation/group_validators.dart';
 import 'group_feedback.dart';
 import '../../authentication/data/device_preferences.dart';
 import '../../authentication/state/authentication_providers.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 
 class CreateGroupScreen extends ConsumerStatefulWidget {
   const CreateGroupScreen({super.key});
@@ -22,6 +23,11 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   final _nameController = TextEditingController();
   String? _currencyCode;
   bool _currencyTouched = false;
+
+  /// Set when the session changes, before the page closes. A tap or a create
+  /// that completes after that neither sends nor navigates.
+  bool _closed = false;
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +57,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   }
 
   Future<void> _submit() async {
+    if (_closed) return;
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
@@ -63,13 +70,17 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
             currencyCode: _currencyCode!,
           ),
         );
-    if (group != null && mounted) {
+    if (group == null || !mounted || _closed) return;
+    // After Back the page stays mounted while it animates out. isActive, not
+    // isCurrent: a currency menu may still be open above this page.
+    if (ModalRoute.of(context)?.isActive ?? false) {
       context.go(AppRoutes.groupDetailPath(group.id));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    closeOnSessionChange(ref, context, () => _closed = true);
     final state = ref.watch(groupsControllerProvider).state;
 
     return Scaffold(
