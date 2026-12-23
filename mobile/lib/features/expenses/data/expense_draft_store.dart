@@ -95,7 +95,9 @@ class SecureExpenseDraftStore implements ExpenseDraftStore {
   /// On iOS, where `deleteAll` deletes the whole keychain service, and on
   /// the other platforms, this lists the stored names, which skips a value
   /// that is not text and deletes nothing, and deletes the account's drafts
-  /// by name.
+  /// by name. A delete that fails does not stop the others or the fence; the
+  /// first such error is thrown after them, in place of an error from the
+  /// fence, so the caller knows to clear the account again.
   @override
   Future<void> deleteAccount(String accountId) async {
     if (!deletedAccountIdPattern.hasMatch(accountId)) {
@@ -115,9 +117,20 @@ class SecureExpenseDraftStore implements ExpenseDraftStore {
       );
     } else {
       final names = (await storage.readAll()).keys;
+      (Object, StackTrace)? failure;
       for (final name
           in names.where((name) => name.startsWith(prefix)).toList()) {
-        await storage.delete(key: name);
+        try {
+          await storage.delete(key: name);
+        } catch (error, stack) {
+          failure ??= (error, stack);
+        }
+      }
+      if (failure case (final error, final stack)) {
+        try {
+          await flush();
+        } catch (_) {}
+        Error.throwWithStackTrace(error, stack);
       }
     }
     await flush();
