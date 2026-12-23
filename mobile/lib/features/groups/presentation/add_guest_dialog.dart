@@ -27,6 +27,9 @@ class _AddGuestDialogState extends ConsumerState<AddGuestDialog> {
   }
 
   Future<void> _submit() async {
+    // The opener removes this route when the session changes. A screen reader
+    // can still activate Add guest before the next frame; it must send nothing.
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
