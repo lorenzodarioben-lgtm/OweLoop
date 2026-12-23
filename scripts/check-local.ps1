@@ -82,6 +82,7 @@ try {
     Invoke-Checked 'node' @('scripts/test-migration-upgrade.mjs')
     Invoke-Checked 'node' @('scripts/test-migration-upgrade.mjs','--sprint-ii')
     Invoke-Checked 'node' @('scripts/test-local-integration.mjs')
+    Invoke-Checked 'node' @('scripts/test-void-races.mjs')
     if ($StorageAndFunctions) {
         Invoke-Checked 'node' @('scripts/test-edge-gateway.mjs')
         Invoke-Checked 'node' @('scripts/test-receipt-journey.mjs')
