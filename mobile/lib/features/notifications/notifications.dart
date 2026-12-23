@@ -193,6 +193,7 @@ class NotificationsController extends ChangeNotifier {
     _generation++;
     _sessionGeneration++;
     items = [];
+    unreadOnly = false;
     error = null;
     loading = false;
     hasMore = false;
