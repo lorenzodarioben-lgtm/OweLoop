@@ -16,6 +16,30 @@ import 'package:oweloop/features/expenses/data/expense_draft_store.dart';
 
 import '../../fakes/android_secure_storage_plugin.dart';
 
+/// Fails the delete of each key in [failing] with that key as the error, and
+/// passes every other call to the plugin model.
+class FailingDeletes extends FlutterSecureStorage {
+  FailingDeletes(this.failing) : super(aOptions: appSecureStorage.aOptions);
+  final Set<String> failing;
+  final List<String> attempts = [];
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) {
+    attempts.add(key);
+    return failing.contains(key) ? _refuse(key) : super.delete(key: key);
+  }
+
+  Future<void> _refuse(String key) async => throw StateError(key);
+}
+
 const a = 'account-a';
 const b = 'account-b';
 
@@ -337,6 +361,82 @@ void main() {
     ]);
   });
 
+  group('on iOS, when a draft cannot be deleted', () {
+    final failsWith = throwsA(
+      isA<StateError>().having((e) => e.message, 'key', draftKey(a, 'g1')),
+    );
+
+    test('the other drafts are, the fence runs last, and the first error is '
+        'thrown with its stack', () async {
+      for (final group in ['g1', 'g2', 'g3', 'g4']) {
+        plugin.seed(draftKey(a, group), draftJson(a, group));
+      }
+      plugin.seed(draftKey(b, 'g1'), draftJson(b, 'g1'));
+      plugin.seed(operationsKey(a), '[]');
+      final failing = FailingDeletes({draftKey(a, 'g1'), draftKey(a, 'g3')});
+      final seen = <Set<String>>[];
+
+      Object? error;
+      StackTrace? stack;
+      try {
+        await SecureExpenseDraftStore(
+          failing,
+          android: false,
+          flush: () async => seen.add(plugin.defaultEntries.keys.toSet()),
+        ).deleteAccount(a);
+      } catch (e, s) {
+        error = e;
+        stack = s;
+      }
+
+      expect(
+        error,
+        isA<StateError>().having((e) => e.message, 'key', draftKey(a, 'g1')),
+      );
+      expect('$stack', contains('FailingDeletes._refuse'));
+      expect(failing.attempts, [
+        for (final group in ['g1', 'g2', 'g3', 'g4']) draftKey(a, group),
+      ]);
+      expect(seen, [
+        {
+          draftKey(a, 'g1'),
+          draftKey(a, 'g3'),
+          draftKey(b, 'g1'),
+          operationsKey(a),
+        },
+      ]);
+    });
+
+    test('and the fence fails too, the delete error is thrown', () async {
+      plugin.seed(draftKey(a, 'g1'), draftJson(a, 'g1'));
+      var fences = 0;
+      await expectLater(
+        SecureExpenseDraftStore(
+          FailingDeletes({draftKey(a, 'g1')}),
+          android: false,
+          flush: () async {
+            fences++;
+            throw StateError('fence');
+          },
+        ).deleteAccount(a),
+        failsWith,
+      );
+      expect(fences, 1);
+    });
+  });
+
+  test('on iOS, a failing fence alone fails the clear', () async {
+    plugin.seed(draftKey(a, 'g1'), draftJson(a, 'g1'));
+    await expectLater(
+      drafts(
+        android: false,
+        flush: () async => throw StateError('fence'),
+      ).deleteAccount(a),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', 'fence')),
+    );
+    expect(plugin.defaultEntries, isEmpty);
+  });
+
   group('drafts for callers', () {
     test('write, read after a restart and delete behave as before', () async {
       final seen = <Set<String>>[];
@@ -443,6 +543,40 @@ void main() {
       expect(plugin.unreadable, contains('${defaultPrefix}_$recordKey'));
       expect(plugin.wipes, [draftPrefix(b), draftPrefix(b)]);
       expect(await operations.read(b), isEmpty);
+    });
+
+    test('on iOS, keeps the record when one draft cannot be deleted, and the '
+        'next start-up finishes the cleanup', () async {
+      // The iOS branch lists the entries, which this model of Android cannot
+      // do while one is unreadable.
+      plugin.unreadable.clear();
+      plugin.seed(draftKey(a, 'g1'), draftJson(a, 'g1'));
+      final failing = FailingDeletes({draftKey(a, 'g0')});
+      Future<void> resumeOnIos() => DeletedAccountCleanup(
+        records: records,
+        operations: operations,
+        drafts: SecureExpenseDraftStore(
+          failing,
+          android: false,
+          flush: noFlush,
+        ),
+        exports: ExportSharing(
+          currentAccountId: () => null,
+          temporaryDirectory: () async => temp,
+        ),
+        preferences: SecureDevicePreferences(storage),
+      ).resumePending();
+
+      await resumeOnIos();
+      expect(await records.pending(), [a]);
+      expect(plugin.defaultEntries, contains(draftKey(a, 'g0')));
+      expect(plugin.defaultEntries, isNot(contains(draftKey(a, 'g1'))));
+
+      failing.failing.clear();
+      await resumeOnIos();
+      expect(await records.pending(), isEmpty);
+      expect(plugin.defaultEntries, isNot(contains(draftKey(a, 'g0'))));
+      expect(plugin.defaultEntries, contains(draftKey(b, 'g0')));
     });
 
     test('keeps the record when the drafts cannot be cleared, and the next '
