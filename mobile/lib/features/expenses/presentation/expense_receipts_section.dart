@@ -86,6 +86,11 @@ class _ExpenseReceiptsSectionState
     final account = ref.read(authenticationControllerProvider).state.user?.id;
     final generation = _generation;
     if (account == null) return;
+    // A same-account session change keeps the user ID and generation, so a
+    // file picked across one also requires the session it was asked for in.
+    // The rest keep [_current]: the same account must regain the controls and
+    // see the outcome of an upload already sent.
+    bool live() => _current(generation, account) && _builtIn(built);
     setState(() {
       _busy = true;
       _notice = null;
@@ -105,7 +110,7 @@ class _ExpenseReceiptsSectionState
         final ReceiptUpload selected;
         try {
           final file = await ref.read(receiptPickerProvider)();
-          if (!_current(generation, account) || file == null) return;
+          if (!live() || file == null) return;
           try {
             selected = await ReceiptUpload.read(file);
           } on FormatException catch (error) {
@@ -116,7 +121,7 @@ class _ExpenseReceiptsSectionState
           refuseLocally(_unreadableNotice);
           return;
         }
-        if (!_current(generation, account)) return;
+        if (!live()) return;
         _pending = selected;
       }
       final upload = _pending;
