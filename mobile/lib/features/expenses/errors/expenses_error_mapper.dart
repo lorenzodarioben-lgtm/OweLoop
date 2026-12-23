@@ -29,6 +29,9 @@ class ExpensesErrorMapper {
     if (rawMessage.contains('already voided')) {
       return 'This expense has already been voided.';
     }
+    if (rawMessage.contains('active expense manager can void')) {
+      return 'You do not have permission to void this expense.';
+    }
     if (rawMessage.contains('unavailable') ||
         rawMessage.contains('not found') ||
         rawMessage.contains('no rows')) {

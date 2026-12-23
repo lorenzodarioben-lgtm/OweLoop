@@ -4,6 +4,7 @@ import 'package:oweloop/features/expenses/domain/exact_money.dart';
 import 'package:oweloop/features/expenses/domain/expense_models.dart';
 import 'package:oweloop/features/expenses/errors/expenses_error_mapper.dart';
 import 'package:oweloop/features/expenses/validation/expense_validators.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 void main() {
   group('CurrencyRules and ExactMoney', () {
@@ -224,4 +225,47 @@ void main() {
       'Something went wrong. Please try again.',
     );
   });
+
+  // Each key is the exact text the database raises.
+  for (final (server, shown) in [
+    (
+      'Only an active expense manager can void this expense',
+      'You do not have permission to void this expense.',
+    ),
+    (
+      'Only an active expense manager can finalize this expense',
+      'Something went wrong. Please try again.',
+    ),
+    (
+      'Only an active group member can create an expense',
+      'You do not have permission to do that.',
+    ),
+    (
+      'Only voided expenses can have a voided timestamp',
+      'Something went wrong. Please try again.',
+    ),
+    ('Expense is already voided', 'This expense has already been voided.'),
+    ('Expense not found', 'This expense is unavailable.'),
+    (
+      'Expenses cannot be changed in an archived group',
+      'This group is archived and cannot be changed.',
+    ),
+  ]) {
+    test('shows "$shown" for "$server"', () {
+      expect(
+        ExpensesErrorMapper.messageFor(ExpensesRepositoryException(server)),
+        shown,
+      );
+    });
+
+    // A refused void reaches the mapper like this, with the text wrapped.
+    test('shows "$shown" for a database error saying "$server"', () {
+      expect(
+        ExpensesErrorMapper.messageFor(
+          PostgrestException(message: server, code: 'P0001'),
+        ),
+        shown,
+      );
+    });
+  }
 }
