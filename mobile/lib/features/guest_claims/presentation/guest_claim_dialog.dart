@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../groups/domain/group_models.dart';
 import '../domain/guest_claim_models.dart';
 import '../state/guest_claims_providers.dart';
@@ -31,6 +32,9 @@ class _GuestClaimDialogState extends ConsumerState<GuestClaimDialog> {
   }
 
   Future<void> _submit() async {
+    // The opener removes this route when the session changes. A screen reader
+    // can still activate Send before the next frame; it must send nothing.
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final created = await ref
         .read(groupGuestClaimsControllerProvider(widget.groupId))
@@ -38,7 +42,7 @@ class _GuestClaimDialogState extends ConsumerState<GuestClaimDialog> {
           guestMemberId: widget.guest.id,
           input: GuestClaimInput(email: _emailController.text),
         );
-    if (created && mounted) Navigator.of(context).pop();
+    if (created && mounted) popDialog(context);
   }
 
   @override
@@ -81,7 +85,7 @@ class _GuestClaimDialogState extends ConsumerState<GuestClaimDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: state.isBusy ? null : () => Navigator.of(context).pop(),
+          onPressed: state.isBusy ? null : () => popDialog(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
