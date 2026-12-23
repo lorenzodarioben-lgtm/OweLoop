@@ -8,6 +8,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class MemoryStore implements FinancialOperationStore {
   final Map<String, String> data = {};
   bool failWrite = false;
+  bool Function(List<PendingFinancialOperation> operations)? failWriteWhen;
+  void Function(List<PendingFinancialOperation> operations)? onWrite;
   @override
   Future<List<PendingFinancialOperation>> read(String accountId) async =>
       ((jsonDecode(data[accountId] ?? '[]')) as List)
@@ -22,10 +24,13 @@ class MemoryStore implements FinancialOperationStore {
     String accountId,
     List<PendingFinancialOperation> operations,
   ) async {
-    if (failWrite) throw StateError('storage unavailable');
+    if (failWrite || (failWriteWhen?.call(operations) ?? false)) {
+      throw StateError('storage unavailable');
+    }
     data[accountId] = jsonEncode(
       operations.map((operation) => operation.toJson()).toList(),
     );
+    onWrite?.call(operations);
   }
 }
 
@@ -379,4 +384,149 @@ void main() {
       expect(transport.ids, hasLength(2));
     },
   );
+  bool hasConfirmed(List<PendingFinancialOperation> written) => written.any(
+    (operation) => operation.status == FinancialOperationStatus.confirmed,
+  );
+  // For the retry path, leave one unknown outcome to retry; returns its ID.
+  Future<String?> prepare(
+    String path,
+    PendingFinancialOperations operations,
+  ) async {
+    if (path != 'retry') return null;
+    transport.loseResponse = true;
+    await expectLater(
+      operations.execute(type: 'expense', groupId: 'group', payload: payload),
+      throwsA(isA<FinancialOperationException>()),
+    );
+    transport.loseResponse = false;
+    final saved = (await operations.load()).single;
+    expect(saved.status, FinancialOperationStatus.unknown);
+    return saved.id;
+  }
+
+  Future<void> submit(
+    String path,
+    PendingFinancialOperations operations,
+    String? retryId,
+  ) => path == 'retry'
+      ? operations.retry(retryId!)
+      : operations.execute(type: 'expense', groupId: 'group', payload: payload);
+  const sessionChanged =
+      'Your session changed. Sign in to the original account to recover this submission.';
+  const outcomeUnknown =
+      'The outcome is not confirmed. Your request is saved. Open Pending submissions to check or retry the same request safely.';
+  Matcher failsWith(String message) => throwsA(
+    isA<FinancialOperationException>().having(
+      (error) => error.message,
+      'message',
+      message,
+    ),
+  );
+  for (final path in ['execute', 'retry']) {
+    for (final next in ['account-b', null]) {
+      test('$path in flight confirms under A when session is $next', () async {
+        final operations = service();
+        final retryId = await prepare(path, operations);
+        final sendsBefore = transport.ids.length;
+        final blocker = transport.blocker = Completer<void>();
+        final outcome = expectLater(
+          submit(path, operations, retryId),
+          failsWith(sessionChanged),
+        );
+        await Future<void>.delayed(Duration.zero);
+        // The send is held in flight before the session changes.
+        expect(transport.ids, hasLength(sendsBefore + 1));
+        account = next;
+        blocker.complete();
+        await outcome;
+        expect(transport.ids, hasLength(sendsBefore + 1));
+        expect(transport.committed, hasLength(1));
+        expect(store.data.keys, ['account-a']);
+        final saved = (await store.read('account-a')).single;
+        expect(saved.id, transport.committed.keys.single);
+        expect(saved.status, FinancialOperationStatus.confirmed);
+        expect(saved.result, transport.committed.values.single);
+      });
+      test('$path never sends when session is $next after the write', () async {
+        final operations = service();
+        final retryId = await prepare(path, operations);
+        final sendsBefore = transport.ids.length;
+        store.onWrite = (_) => account = next;
+        await expectLater(
+          submit(path, operations, retryId),
+          failsWith(sessionChanged),
+        );
+        expect(transport.ids, hasLength(sendsBefore));
+        expect(store.data.keys, ['account-a']);
+        // A retry keeps its earlier uncertainty; a new request was never sent.
+        expect(
+          (await store.read('account-a')).single.status,
+          path == 'retry'
+              ? FinancialOperationStatus.unknown
+              : FinancialOperationStatus.pending,
+        );
+      });
+    }
+    test(
+      '$path keeps a confirmed outcome when the session changes after the save',
+      () async {
+        final operations = service();
+        final retryId = await prepare(path, operations);
+        final sendsBefore = transport.ids.length;
+        // Every earlier guard sees account A: the switch happens only once the
+        // confirmed outcome is durably written.
+        var switched = false;
+        store.onWrite = (written) {
+          if (!switched && hasConfirmed(written)) {
+            switched = true;
+            account = 'account-b';
+          }
+        };
+        await expectLater(
+          submit(path, operations, retryId),
+          failsWith(sessionChanged),
+        );
+        expect(switched, isTrue);
+        expect(transport.ids, hasLength(sendsBefore + 1));
+        expect(transport.committed, hasLength(1));
+        final saved = (await store.read('account-a')).single;
+        expect(saved.id, transport.committed.keys.single);
+        expect(saved.status, FinancialOperationStatus.confirmed);
+        expect(saved.result, transport.committed.values.single);
+        // Back on account A, a different expense in the same group is not
+        // blocked by a stale unknown outcome.
+        store.onWrite = null;
+        account = 'account-a';
+        await operations.execute(
+          type: 'expense',
+          groupId: 'group',
+          payload: {...payload, 'p_description': 'Different'},
+        );
+        expect(transport.committed, hasLength(2));
+      },
+    );
+    final verb = path == 'retry' ? 'keeps' : 'records';
+    test('$path $verb unknown when storage fails after the commit', () async {
+      final operations = service();
+      final retryId = await prepare(path, operations);
+      final sendsBefore = transport.ids.length;
+      store.failWriteWhen = hasConfirmed;
+      await expectLater(
+        submit(path, operations, retryId),
+        failsWith(outcomeUnknown),
+      );
+      expect(transport.ids, hasLength(sendsBefore + 1));
+      expect(transport.committed, hasLength(1));
+      final saved = (await store.read('account-a')).single;
+      expect(saved.status, FinancialOperationStatus.unknown);
+      expect(saved.result, isNull);
+      store.failWriteWhen = null;
+      expect(await operations.reconcile(saved.id), isTrue);
+      expect(
+        (await store.read('account-a')).single.status,
+        FinancialOperationStatus.confirmed,
+      );
+      expect(transport.committed, hasLength(1));
+    });
+  }
 }

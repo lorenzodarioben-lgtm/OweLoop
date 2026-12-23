@@ -240,8 +240,9 @@ class PendingFinancialOperations {
     // a previous storage/disk-fence failure left only an in-memory cached value.
     await store.write(accountId, operations);
     _check(accountId);
+    final Map<String, dynamic> result;
     try {
-      final result = await transport
+      result = await transport
           .submit(type, operation.payload, operation.id)
           .timeout(requestTimeout);
       await _save(
@@ -251,8 +252,6 @@ class PendingFinancialOperations {
           result: result,
         ),
       );
-      _check(accountId);
-      return result;
     } catch (error) {
       // A successful database commit followed by local-storage failure also
       // remains recoverable through the original persisted operation ID.
@@ -268,6 +267,10 @@ class PendingFinancialOperations {
         'The outcome is not confirmed. Your request is saved. Open Pending submissions to check or retry the same request safely.',
       );
     }
+    // Outside the try: the confirmed outcome is already durable, so a session
+    // change now must reach the caller without rewriting it as unknown.
+    _check(accountId);
+    return result;
   }
 
   Future<void> _save(
