@@ -27,12 +27,27 @@ Future<DeleteHarness> start(
 
 final notConfirmed = throwsA(isA<AccountOperationException>());
 
-/// Waits until the deletion has called its confirmation callback, then lets
-/// any work the repository did not wait for run.
-Future<void> untilConfirming(DeleteHarness harness) async {
-  for (var i = 0; i < 100 && harness.confirmations.isEmpty; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
+/// Makes the confirmation callback wait for [release]. The returned future
+/// completes when the callback starts.
+Future<void> holdConfirmation(DeleteHarness harness, Completer<void> release) {
+  final started = Completer<void>();
+  harness.whileConfirming = (_) {
+    started.complete();
+    return release.future;
+  };
+  return started.future;
+}
+
+/// Waits until [deletion] has called its confirmation callback, or has ended
+/// without calling it, then lets any work the repository did not wait for
+/// run. The functions client encodes and decodes JSON on another isolate, so
+/// no number of event-loop turns here bounds the wait.
+Future<void> untilConfirming(
+  DeleteHarness harness,
+  Future<void> started,
+  Future<void> deletion,
+) async {
+  await Future.any([started, deletion]);
   expect(harness.confirmations, hasLength(1));
   await pumpEventQueue();
 }
@@ -79,13 +94,13 @@ void main() {
   test('the sign-out waits for the confirmation callback to finish', () async {
     final harness = await start(DeleteHarness(), addTearDown);
     final release = Completer<void>();
-    harness.whileConfirming = (_) => release.future;
+    final started = holdConfirmation(harness, release);
     final deletion = SupabaseAccountRepository(harness.client).deleteAccount(
       'secret',
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
-    await untilConfirming(harness);
+    await untilConfirming(harness, started, deletion);
     final logoutsWhileHeld = List.of(harness.logouts);
     final currentWhileHeld = harness.current;
     release.complete();
@@ -102,13 +117,13 @@ void main() {
       'pending stays signed in', () async {
     final harness = await start(DeleteHarness(), addTearDown);
     final release = Completer<void>();
-    harness.whileConfirming = (_) => release.future;
+    final started = holdConfirmation(harness, release);
     final deletion = SupabaseAccountRepository(harness.client).deleteAccount(
       'secret',
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
-    await untilConfirming(harness);
+    await untilConfirming(harness, started, deletion);
     final logoutsWhileHeld = List.of(harness.logouts);
     await harness.signIn(accountB);
     release.complete();
