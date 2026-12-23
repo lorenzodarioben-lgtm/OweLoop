@@ -45,6 +45,73 @@ or financial payloads are printed. The marker protocol times out rather than
 retrying indefinitely. The script stops its probe app at completion and does
 not remove unrelated apps or reset a shared backend.
 
+## Secure storage that cannot be decrypted
+
+Every store that keeps financial recovery records, unsent drafts,
+deleted-account cleanup records or device preferences uses one shared
+configuration, `appSecureStorage` in
+`mobile/lib/core/operations/secure_storage_durability.dart`. It differs from
+the plugin defaults only in `resetOnError: false`; the data file, key prefix,
+ciphers and stored ciphertext are unchanged. On Android,
+flutter_secure_storage 11.2.0 keeps one native storage object per namespace and
+key prefix, so all of these stores share the default object. Its options are
+those of the call whose initialisation first succeeds in the process; the
+method runner's catch-all after initialisation uses each call's own options.
+With reset on, a value that no longer decrypts is deleted and read as absent, a
+`readAll` that meets one deletes every entry, and a failed initialisation
+deletes the shared key. An unresolved financial request could then read as
+"nothing pending". One construction anywhere with reset on would be enough, so
+a source scan in `secure_storage_configuration_test.dart` of `mobile/lib/` and
+`mobile/integration_test/` fails on any other `FlutterSecureStorage` or
+`AndroidOptions` construction, on a constructor tear-off, and on a
+`resetOnError` that is not `false`. It does not scan `mobile/test/`.
+
+With reset off, an unreadable value fails the call and stays on disk:
+
+- Financial operations: submit, retry, status check and Pending submissions
+  stop with "No request was sent"; the screen does not show the list as empty.
+- Drafts: restore fails; the draft stays until the user saves over it,
+  discards it, or Clear drafts or account-deletion cleanup removes the
+  account's drafts.
+- Device preferences: reading the default currency fails until a new choice
+  replaces it.
+- Deleted-account cleanup records: reading, adding and removing fail.
+
+The P1 probe checks this on an emulator with real Keystore ciphertext. It needs
+no backend, only a local URL and a non-empty key at build time, and it is not on
+the default path: `node scripts/test-android-recovery.mjs emulator-5554` and CI
+run only the phases above.
+
+```powershell
+cd mobile
+flutter build apk --debug -t integration_test/recovery_probe_app.dart --dart-define=OWELOOP_TEST_SUPABASE_URL=http://10.0.2.2:61421 --dart-define=OWELOOP_TEST_ANON_KEY=p1-local-probe
+cd ..
+node scripts/test-android-recovery.mjs emulator-5554 mobile/build/app/outputs/flutter-apk/app-debug.apk p1
+```
+
+`p1` clears the app's data, seeds a record for one account and a canary for
+another, stops the app and changes one base64 character of the first record's
+ciphertext. The verify phase must send nothing, fail to load rather than show
+an empty list, keep the record (the host script compares it byte for byte) and
+still read the canary. `p1-control` runs the same steps against an APK built
+with `resetOnError: true` in `appSecureStorage`; the verify phase must fail
+with a named reason and the record must be gone, which shows the probe can see
+the defect.
+
+Open risks, not yet decided:
+
+- An unreadable cleanup record makes account deletion report failure on every
+  retry, and the start-up cleanup of other recorded accounts stops with it.
+- If the default object cannot initialise, every secure-storage call fails and
+  the app offers no recovery.
+- An unreadable financial record blocks that account's submissions on the
+  device, with no way to discard it.
+
+Covered only by the plugin model in unit tests, not natively: which store
+initialises the object first, process restart and initialisation failure. Not
+covered anywhere: the plugin's algorithm migration, failing writes, iOS and
+physical devices.
+
 ## CI and limits
 
 Sprint III adds `draft` / `resume-draft` after the four financial checkpoints.

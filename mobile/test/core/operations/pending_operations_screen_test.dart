@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
@@ -27,6 +28,26 @@ class ScreenStore implements FinancialOperationStore {
   ) async {
     records = List.of(operations);
   }
+}
+
+/// A store whose saved list cannot be read, as an undecryptable record on
+/// Android with resetOnError off; [readable] turns it into an empty store.
+class UnreadableStore implements FinancialOperationStore {
+  bool readable = false;
+  @override
+  Future<List<PendingFinancialOperation>> read(String accountId) async {
+    if (readable) return [];
+    throw PlatformException(
+      code: 'Exception encountered',
+      message: 'Decryption failed',
+    );
+  }
+
+  @override
+  Future<void> write(
+    String accountId,
+    List<PendingFinancialOperation> operations,
+  ) async {}
 }
 
 class ScreenTransport implements FinancialOperationTransport {
@@ -85,4 +106,37 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  // P1: an unreadable saved list may hold an unresolved request, so the
+  // screen must not tell the user there is none.
+  testWidgets('a saved list that cannot be read is not shown as empty; a '
+      'refresh that reads it shows the empty state', (tester) async {
+    final store = UnreadableStore();
+    final service = PendingFinancialOperations(
+      store: store,
+      transport: ScreenTransport(),
+      currentAccountId: () => 'owner',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          pendingFinancialOperationsProvider.overrideWithValue(service),
+        ],
+        child: const MaterialApp(home: PendingOperationsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Saved submissions could not be loaded'),
+      findsOneWidget,
+    );
+    expect(find.text('No saved submissions for this account.'), findsNothing);
+
+    // Control: the empty text still appears once a load succeeds.
+    store.readable = true;
+    await tester.tap(find.byTooltip('Refresh saved submissions'));
+    await tester.pumpAndSettle();
+    expect(find.text('No saved submissions for this account.'), findsOneWidget);
+    expect(find.textContaining('could not be loaded'), findsNothing);
+  });
 }

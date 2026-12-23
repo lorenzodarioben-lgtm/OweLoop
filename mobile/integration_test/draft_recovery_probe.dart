@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:oweloop/core/operations/client_operation_id.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
@@ -22,7 +21,7 @@ Future<void> runDraftRecoveryProbe(
   void Function(String) marker,
   void Function(String) stage,
 ) async {
-  const storage = FlutterSecureStorage();
+  const storage = appSecureStorage;
   final drafts = SecureExpenseDraftStore(storage);
   final operations = SecureFinancialOperationStore(storage);
   const probeKey = 'oweloop.debug.draft_probe.v1';

@@ -15,6 +15,12 @@ class _PendingOperationsScreenState
     extends ConsumerState<PendingOperationsScreen> {
   List<PendingFinancialOperation> _operations = [];
   bool _loading = true;
+
+  /// The last load failed, so the saved list is unknown: it may hold an
+  /// unresolved request, and the screen must not call it empty.
+  bool _loadFailed = false;
+  static const _loadFailedMessage =
+      'Saved submissions could not be loaded. No request was sent. Retry after unlocking the device.';
   bool _busy = false;
   String? _message;
   @override
@@ -32,14 +38,17 @@ class _PendingOperationsScreenState
         setState(() {
           _operations = operations.reversed.toList();
           _loading = false;
+          _loadFailed = false;
+          // Clear only a stale load failure; an action's result stays.
+          if (_message == _loadFailedMessage) _message = null;
         });
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _message =
-              'Saved submissions could not be loaded. No request was sent. Retry after unlocking the device.';
+          _loadFailed = true;
+          _message = _loadFailedMessage;
         });
       }
     }
@@ -103,7 +112,7 @@ class _PendingOperationsScreenState
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Semantics(liveRegion: true, child: Text(_message!)),
                 ),
-              if (_operations.isEmpty)
+              if (_operations.isEmpty && !_loadFailed)
                 const Padding(
                   padding: EdgeInsets.only(top: 20),
                   child: Text('No saved submissions for this account.'),

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../../core/operations/secure_storage_durability.dart';
 import '../../expenses/domain/exact_money.dart';
 
 abstract interface class DevicePreferences {
@@ -40,5 +41,5 @@ class SecureDevicePreferences implements DevicePreferences {
 }
 
 final devicePreferencesProvider = Provider<DevicePreferences>(
-  (ref) => SecureDevicePreferences(const FlutterSecureStorage()),
+  (ref) => SecureDevicePreferences(appSecureStorage),
 );

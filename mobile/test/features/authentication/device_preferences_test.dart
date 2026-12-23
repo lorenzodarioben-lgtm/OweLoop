@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:oweloop/features/authentication/data/device_preferences.dart';
@@ -56,4 +57,15 @@ void main() {
       expect((await financial.read('account-a')).single.unresolved, isTrue);
     },
   );
+  // P1: preferences share the default Android storage object with the
+  // financial records, so this provider must not bind resetOnError on. Its
+  // behaviour over an undecryptable entry is in expense_draft_store_test.dart,
+  // which runs over the plugin model.
+  test('the provider sends resetOnError false', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final preferences =
+        container.read(devicePreferencesProvider) as SecureDevicePreferences;
+    expect(preferences.storage.aOptions.params['resetOnError'], 'false');
+  });
 }

@@ -17,9 +17,13 @@ abstract interface class ExpenseDraftStore {
 }
 
 /// Keeps each draft under `oweloop.unsent_expense.v1.<account>.<group>`.
-/// This store never calls `readAll` on Android: there, with the plugin's
-/// default `resetOnError`, a `readAll` that meets one undecryptable entry
-/// deletes every entry, of every account.
+/// With [appSecureStorage] a draft that cannot be decrypted fails [read] and
+/// stays on disk until the user saves over it or discards it, or until
+/// [deleteAccount] (Clear drafts, or account-deletion cleanup) removes the
+/// account's drafts. This store never calls `readAll` on Android: there it
+/// decrypts every entry of every account, so one undecryptable entry would
+/// fail the call (and, with the plugin's default `resetOnError`, delete
+/// every entry).
 class SecureExpenseDraftStore implements ExpenseDraftStore {
   SecureExpenseDraftStore(
     this.storage, {
@@ -81,9 +85,10 @@ class SecureExpenseDraftStore implements ExpenseDraftStore {
   /// contains that prefix without decrypting any. Using the account's draft
   /// prefix, trailing dot included, as the key prefix therefore removes the
   /// account's drafts even when one cannot be decrypted, and no entry whose
-  /// name lacks that prefix. `resetOnError` stays off: on that object it
-  /// would let a failed initialisation delete the key every entry is
-  /// encrypted with. The plugin initialises the object before `deleteAll`,
+  /// name lacks that prefix. `resetOnError` stays off on that object too,
+  /// as in [appSecureStorage]: there it would let a failed initialisation
+  /// delete the key every entry is encrypted with. The plugin initialises
+  /// the object before `deleteAll`,
   /// so storage that fails to initialise, for example because its key
   /// cannot be unwrapped, still fails the call and leaves the drafts in place.
   ///
@@ -120,5 +125,5 @@ class SecureExpenseDraftStore implements ExpenseDraftStore {
 }
 
 final expenseDraftStoreProvider = Provider<ExpenseDraftStore>(
-  (ref) => SecureExpenseDraftStore(const FlutterSecureStorage()),
+  (ref) => SecureExpenseDraftStore(appSecureStorage),
 );

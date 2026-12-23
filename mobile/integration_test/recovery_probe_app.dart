@@ -4,12 +4,13 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:oweloop/core/operations/client_operation_id.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
 import 'package:oweloop/core/operations/pending_financial_operations.dart';
+import 'package:oweloop/core/operations/secure_storage_durability.dart';
+import 'package:oweloop/features/authentication/data/device_preferences.dart';
 import 'draft_recovery_probe.dart';
 
 const _url = String.fromEnvironment('OWELOOP_TEST_SUPABASE_URL');
@@ -44,6 +45,11 @@ Future<void> main() async {
     if (resume && client.auth.currentUser == null) {
       throw StateError('Session did not restore');
     }
+    if (phase == 'p1-seed' || phase == 'p1-verify') {
+      stage = phase.replaceAll('-', '_');
+      await _secureStorageProbe(phase);
+      return;
+    }
     if (phase == 'draft' || phase == 'resume-draft') {
       stage = 'draft';
       await runDraftRecoveryProbe(
@@ -54,7 +60,7 @@ Future<void> main() async {
       );
       return;
     }
-    final store = SecureFinancialOperationStore(const FlutterSecureStorage());
+    final store = SecureFinancialOperationStore(appSecureStorage);
     final transport = SupabaseFinancialOperationTransport(client);
     if (!resume) {
       await client.auth.signOut();
@@ -153,6 +159,87 @@ Future<void> main() async {
       'FAIL:$stage:${error.runtimeType}${error is PostgrestException ? ':${error.code}' : ''}',
     );
   }
+}
+
+/// P1 (DRAFT until a reported run is accepted): the host seeds a
+/// record, makes its ciphertext undecryptable between phases, and checks the
+/// raw file afterwards. No backend, account or network is used; the
+/// transport only counts what would have been sent.
+const _p1Account = 'p1-probe-account-a';
+const _p1Canary = 'p1-probe-account-b';
+Future<void> _secureStorageProbe(String phase) async {
+  final store = SecureFinancialOperationStore(appSecureStorage);
+  PendingFinancialOperation record(String account) => PendingFinancialOperation(
+    id: ClientOperationId.generate().value,
+    accountId: account,
+    type: 'expense',
+    groupId: 'p1-probe-group',
+    payload: const {'p_group_id': 'p1-probe-group', 'p_description': 'Probe'},
+    status: FinancialOperationStatus.unknown,
+    createdAt: DateTime.now().toUtc(),
+  );
+  if (phase == 'p1-seed') {
+    await store.write(_p1Account, [record(_p1Account)]);
+    await store.write(_p1Canary, [record(_p1Canary)]);
+    marker('PASS:p1-seed');
+    return;
+  }
+  // Another store initialises the shared object first, as at start-up.
+  await SecureDevicePreferences(appSecureStorage).defaultCurrency(_p1Canary);
+  final transport = _CountingTransport();
+  final service = PendingFinancialOperations(
+    store: store,
+    transport: transport,
+    currentAccountId: () => _p1Account,
+  );
+  try {
+    await service.execute(
+      type: 'expense',
+      groupId: 'p1-probe-group',
+      payload: const {'p_group_id': 'p1-probe-group', 'p_description': 'New'},
+    );
+  } on FinancialOperationException {
+    // Expected: the unreadable record blocks the new request.
+  }
+  if (transport.sent > 0) return _p1Fail('p1_sent');
+  var loaded = false;
+  try {
+    await service.load();
+    loaded = true;
+  } on FinancialOperationException {
+    // Expected: an unreadable record is not an empty list.
+  }
+  if (loaded) return _p1Fail('p1_loaded_empty');
+  if (!await appSecureStorage.containsKey(
+    key: 'oweloop.financial_operations.v1.$_p1Account',
+  )) {
+    return _p1Fail('p1_record_deleted');
+  }
+  if ((await store.read(_p1Canary)).length != 1) {
+    return _p1Fail('p1_canary_lost');
+  }
+  marker('PASS:p1-verify');
+}
+
+/// Reports a P1 invariant failure by name; the host matches the name.
+void _p1Fail(String reason) => marker('FAIL:$reason');
+
+class _CountingTransport implements FinancialOperationTransport {
+  int sent = 0;
+  @override
+  Future<Map<String, dynamic>> submit(
+    String type,
+    Map<String, dynamic> payload,
+    String operationId,
+  ) async {
+    sent++;
+    return {'id': 'p1-probe-record', 'group_id': 'p1-probe-group'};
+  }
+
+  @override
+  Future<Map<String, dynamic>?> lookup(String id) async => null;
+  @override
+  bool isDefinitiveRejection(Object error) => false;
 }
 
 class _BarrierTransport implements FinancialOperationTransport {

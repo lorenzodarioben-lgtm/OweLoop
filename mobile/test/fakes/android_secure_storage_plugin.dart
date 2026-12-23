@@ -8,9 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// Behaviour copied from the plugin source:
 /// - One storage object per `<namespace>|<key prefix>`, created on first use
-///   (`FlutterSecureStoragePlugin.getOrCreateStorage`). It keeps the options
-///   of the first call that created it, including `resetOnError`
-///   (`FlutterSecureStorage.initialize` returns early once initialised).
+///   (`FlutterSecureStoragePlugin.getOrCreateStorage`) and kept for the rest
+///   of the process. Until it has initialised, each call replaces its options
+///   with that call's options, `resetOnError` included, and attempts the
+///   initialisation again; once one attempt succeeds, the options of that
+///   call govern it for the rest of the process
+///   (`FlutterSecureStorage.initialize` sets `config` before initialising and
+///   returns early once `preferences` is set), except in the method runner's
+///   catch-all (`FlutterSecureStoragePlugin.java:275`), which reads each
+///   call's own options. [restart] ends the process.
 /// - Stored keys are `<prefix>_<key>`. `readAll` decrypts every stored entry
 ///   whose key contains the prefix, and names it by removing the first match
 ///   of the regular expression `<prefix>_` (`readAllUnsafe`).
@@ -23,7 +29,29 @@ import 'package:flutter_test/flutter_test.dart';
 ///   as a key that cannot be unwrapped or algorithm markers that do not match
 ///   do, fails the call without `resetOnError`; with it, the plugin deletes
 ///   the prefix's entries and the shared key (`deleteAllDataAndKeys`), so
-///   every other entry is then undecryptable, and carries on.
+///   every other entry is then undecryptable, and carries on. A failed
+///   attempt leaves the object uninitialised, so the next call tries again
+///   with its own options.
+///
+/// Not modelled, so a test that depends on one of these proves nothing
+/// about it:
+/// - Exceptions the plugin's method runner turns into errors outside the
+///   storage callbacks (malformed arguments, a synchronous throw on the
+///   worker thread); every failure here is a decrypt or initialisation one.
+///   So is the catch-all after initialisation
+///   (`FlutterSecureStoragePlugin.java:275`), which uses the failing call's
+///   own options, not the object's, and with `resetOnError` deletes every
+///   entry of the prefix and reports success.
+/// - A failing `write` (for example a cipher or Keystore failure while
+///   encrypting) and its `resetOnError` handling; writes always succeed.
+/// - The algorithm-change migration (`migrateOnAlgorithmChange`, the
+///   plugin's default): an initialisation either fails or succeeds; there is
+///   no migration that can partly succeed or fail before the reset decision.
+/// - The cipher each initialised object caches: after another object's
+///   failed initialisation deletes the shared key, every entry is marked
+///   unreadable at once, whereas on a device an object initialised earlier
+///   in the process may still decrypt with its cached cipher until restart.
+/// - Storage namespaces, biometric options, iOS and the other platforms.
 class AndroidSecureStoragePlugin {
   static const defaultPrefix =
       'VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg';
@@ -51,6 +79,12 @@ class AndroidSecureStoragePlugin {
   final List<String> initialised = [];
 
   final Map<String, _Storage> _storages = {};
+
+  /// Ends the app's process: the storage objects and their options are
+  /// gone, and the next process creates and initialises them again. The
+  /// data file, the unreadable entries and [failInitialise] stay, as they
+  /// would on disk; [calls], [wipes] and [initialised] keep their history.
+  void restart() => _storages.clear();
 
   void install() => TestDefaultBinaryMessengerBinding
       .instance
@@ -88,11 +122,14 @@ class AndroidSecureStoragePlugin {
     if (namespace.isNotEmpty) {
       throw UnsupportedError('This model has one data file.');
     }
-    // Java's Boolean.parseBoolean, with the plugin's default of false.
-    return _storages.putIfAbsent(
-      name,
-      () => _Storage(name, prefix, option('resetOnError') == 'true'),
-    );
+    final storage = _storages.putIfAbsent(name, () => _Storage(name, prefix));
+    // Until an initialisation succeeds, each call's options replace the
+    // last ones. Java's Boolean.parseBoolean, with the plugin's default of
+    // false.
+    if (!storage.initialised) {
+      storage.resetOnError = option('resetOnError') == 'true';
+    }
+    return storage;
   }
 
   Future<Object?> _handle(MethodCall call) async {
@@ -167,9 +204,9 @@ class AndroidSecureStoragePlugin {
 }
 
 class _Storage {
-  _Storage(this.name, this.prefix, this.resetOnError);
+  _Storage(this.name, this.prefix);
   final String name;
   final String prefix;
-  final bool resetOnError;
+  bool resetOnError = false;
   bool initialised = false;
 }
