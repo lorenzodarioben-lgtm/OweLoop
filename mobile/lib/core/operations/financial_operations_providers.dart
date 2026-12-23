@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,9 +14,21 @@ class SecureFinancialOperationStore implements FinancialOperationStore {
   final FlutterSecureStorage storage;
   final Future<void> Function() flush;
   String _key(String accountId) => 'oweloop.financial_operations.v1.$accountId';
+
+  /// Only an absent record is an empty list. A record that cannot be read,
+  /// for example one that no longer decrypts, may hold an unresolved
+  /// request, so the read fails and every caller stops before sending. With
+  /// [appSecureStorage] the plugin leaves that record on disk.
   @override
   Future<List<PendingFinancialOperation>> read(String accountId) async {
-    final encoded = await storage.read(key: _key(accountId));
+    final String? encoded;
+    try {
+      encoded = await storage.read(key: _key(accountId));
+    } on PlatformException {
+      throw const FinancialOperationException(
+        'Saved submissions on this device could not be read. No request was sent.',
+      );
+    }
     if (encoded == null) return [];
     return (jsonDecode(encoded) as List)
         .map(
@@ -100,7 +113,7 @@ class SupabaseFinancialOperationTransport
 }
 
 final financialOperationStoreProvider = Provider<FinancialOperationStore>(
-  (ref) => SecureFinancialOperationStore(const FlutterSecureStorage()),
+  (ref) => SecureFinancialOperationStore(appSecureStorage),
 );
 
 final pendingFinancialOperationsProvider = Provider<PendingFinancialOperations>(

@@ -26,9 +26,10 @@ abstract interface class DeletedAccountCleanupStore {
 }
 
 /// Keeps the records as one JSON list under a single key, read and written
-/// only by that key. With the plugin's default `resetOnError` on Android, a
-/// `readAll` that meets one undecryptable entry deletes every entry, of every
-/// account; a failed read of this key deletes only this key.
+/// only by that key, never through `readAll`. With [appSecureStorage] a value
+/// that cannot be decrypted fails every call that reads it, [add] and
+/// [remove] included, and stays on disk; with the plugin's default
+/// `resetOnError` the read would delete it and report no pending accounts.
 class SecureDeletedAccountCleanupStore implements DeletedAccountCleanupStore {
   SecureDeletedAccountCleanupStore(
     this.storage, {
@@ -100,5 +101,5 @@ class SecureDeletedAccountCleanupStore implements DeletedAccountCleanupStore {
 }
 
 final deletedAccountCleanupStoreProvider = Provider<DeletedAccountCleanupStore>(
-  (ref) => SecureDeletedAccountCleanupStore(const FlutterSecureStorage()),
+  (ref) => SecureDeletedAccountCleanupStore(appSecureStorage),
 );

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/core/operations/deleted_account_cleanup.dart';
@@ -9,6 +10,7 @@ import 'package:oweloop/core/operations/deleted_account_cleanup_store.dart';
 import 'package:oweloop/core/operations/export_sharing.dart';
 import 'package:oweloop/core/operations/financial_operations_providers.dart';
 import 'package:oweloop/core/operations/pending_financial_operations.dart';
+import 'package:oweloop/core/operations/secure_storage_durability.dart';
 import 'package:oweloop/features/authentication/data/device_preferences.dart';
 import 'package:oweloop/features/expenses/data/expense_draft_store.dart';
 
@@ -19,7 +21,13 @@ const b = 'account-b';
 
 /// An account whose identifier extends [a]'s.
 const a1 = '${a}1';
-const storage = FlutterSecureStorage();
+
+/// The app's configuration, as every production store uses it.
+const storage = appSecureStorage;
+
+/// A construction with the plugin's defaults, `resetOnError` on, as every
+/// store used before P1; only the model's controls use it.
+const resetOnErrorStorage = FlutterSecureStorage();
 const defaultPrefix = AndroidSecureStoragePlugin.defaultPrefix;
 
 String draftKey(String account, String group) =>
@@ -65,7 +73,7 @@ void main() {
   });
 
   /// Another store's read creates the default storage object with the
-  /// default options, as the app's start-up does before any cleanup.
+  /// app's options, as the app's start-up does before any cleanup.
   Future<void> initialiseDefaultStorage() =>
       storage.read(key: operationsKey(a));
 
@@ -88,7 +96,7 @@ void main() {
     // so a test that sees no wipe is not seeing a broken instrument.
     test('a readAll that meets an unreadable entry deletes every entry, '
         'even when this call asks for resetOnError false', () async {
-      await initialiseDefaultStorage();
+      await resetOnErrorStorage.read(key: operationsKey(a));
       plugin.seed(operationsKey(b), '[]');
       plugin.seed('unrelated', 'x', readable: false);
       final all = await const FlutterSecureStorage(
@@ -104,7 +112,7 @@ void main() {
       () async {
         plugin.seed(operationsKey(b), '[]');
         plugin.seed(draftKey(a, 'g1'), '{}', readable: false);
-        expect(await storage.read(key: draftKey(a, 'g1')), isNull);
+        expect(await resetOnErrorStorage.read(key: draftKey(a, 'g1')), isNull);
         expect(plugin.wipes, isEmpty);
         expect(plugin.defaultEntries, {operationsKey(b): '[]'});
       },
@@ -121,6 +129,115 @@ void main() {
       ).deleteAll();
       expect(plugin.defaultEntries, {operationsKey(b): '[]'});
       expect(plugin.unreadable, {'${defaultPrefix}_${operationsKey(b)}'});
+    });
+
+    test('with resetOnError false, a read that meets an unreadable entry '
+        'fails and deletes nothing', () async {
+      plugin.seed(draftKey(a, 'g1'), '{}', readable: false);
+      await expectLater(
+        storage.read(key: draftKey(a, 'g1')),
+        throwsA(isA<PlatformException>()),
+      );
+      await expectLater(storage.readAll(), throwsA(isA<PlatformException>()));
+      expect(plugin.stored, contains('${defaultPrefix}_${draftKey(a, 'g1')}'));
+      expect(plugin.wipes, isEmpty);
+    });
+
+    // The plugin sets the object's options on every initialisation attempt
+    // and keeps the options of the first one that succeeds.
+    test('a failed initialisation binds no options: the next call\'s options '
+        'govern the object', () async {
+      plugin.seed(draftKey(a, 'g1'), '{}', readable: false);
+      plugin.failInitialise.add(defaultPrefix);
+      await expectLater(
+        storage.read(key: operationsKey(b)),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(plugin.initialised, isEmpty);
+      expect(plugin.wipes, isEmpty);
+      plugin.failInitialise.clear();
+
+      // The next call initialises the object with resetOnError on, so a
+      // later call with the app's options still deletes an unreadable entry.
+      await resetOnErrorStorage.read(key: operationsKey(b));
+      expect(plugin.initialised, [defaultStorage]);
+      expect(await storage.read(key: draftKey(a, 'g1')), isNull);
+      expect(
+        plugin.stored,
+        isNot(contains('${defaultPrefix}_${draftKey(a, 'g1')}')),
+      );
+    });
+
+    test('a restart ends the binding; the data file stays', () async {
+      plugin.seed(draftKey(a, 'g1'), '{}', readable: false);
+      await resetOnErrorStorage.read(key: operationsKey(b));
+      plugin.restart();
+      await storage.read(key: operationsKey(b));
+      expect(plugin.initialised, [defaultStorage, defaultStorage]);
+      await expectLater(
+        resetOnErrorStorage.read(key: draftKey(a, 'g1')),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(plugin.stored, contains('${defaultPrefix}_${draftKey(a, 'g1')}'));
+    });
+  });
+
+  // P1: every production store shares the default object; an entry that
+  // cannot be decrypted fails the call and stays on disk.
+  group('undecryptable entries through the production providers', () {
+    late ProviderContainer container;
+    setUp(() {
+      container = ProviderContainer();
+      addTearDown(container.dispose);
+    });
+
+    test('the draft provider sends resetOnError false', () {
+      final store =
+          container.read(expenseDraftStoreProvider) as SecureExpenseDraftStore;
+      expect(store.storage.aOptions.params['resetOnError'], 'false');
+    });
+
+    test('a draft is not read as "no draft" and is kept; discarding or '
+        'saving over it still works', () async {
+      plugin.seed(draftKey(a, 'g1'), draftJson(a, 'g1'), readable: false);
+      final store = container.read(expenseDraftStoreProvider);
+      await expectLater(store.read(a, 'g1'), throwsA(isA<PlatformException>()));
+      expect(plugin.defaultEntries[draftKey(a, 'g1')], draftJson(a, 'g1'));
+      // Only the user's explicit save or discard replaces it.
+      await SecureExpenseDraftStore(
+        storage,
+        flush: noFlush,
+      ).write(a, 'g1', {'description': 'Rent'});
+      expect(await store.read(a, 'g1'), {'description': 'Rent'});
+      plugin.seed(draftKey(a, 'g2'), draftJson(a, 'g2'), readable: false);
+      await SecureExpenseDraftStore(storage, flush: noFlush).delete(a, 'g2');
+      expect(plugin.defaultEntries, isNot(contains(draftKey(a, 'g2'))));
+      expect(plugin.wipes, isEmpty);
+    });
+
+    test('a device preference is not read as "unset" and is kept; choosing '
+        'a currency replaces it', () async {
+      plugin.seed(preferenceKey(a), 'AUD', readable: false);
+      final preferences = container.read(devicePreferencesProvider);
+      await expectLater(
+        preferences.defaultCurrency(a),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(plugin.defaultEntries[preferenceKey(a)], 'AUD');
+      await preferences.setDefaultCurrency(a, 'JPY');
+      expect(await preferences.defaultCurrency(a), 'JPY');
+      expect(plugin.wipes, isEmpty);
+    });
+
+    test('a deleted-account record is not read as "nothing pending" and is '
+        'kept', () async {
+      plugin.seed(recordKey, jsonEncode([a, b]), readable: false);
+      final records = container.read(deletedAccountCleanupStoreProvider);
+      await expectLater(records.pending(), throwsA(isA<PlatformException>()));
+      await expectLater(records.add(a1), throwsA(isA<PlatformException>()));
+      await expectLater(records.remove(a), throwsA(isA<PlatformException>()));
+      expect(plugin.defaultEntries[recordKey], jsonEncode([a, b]));
+      expect(plugin.wipes, isEmpty);
     });
   });
 
@@ -299,6 +416,33 @@ void main() {
         'unrelated',
       });
       expect(plugin.unreadable, {'${defaultPrefix}_unrelated'});
+    });
+
+    // Escalated, not decided: with the record unreadable, a confirmed
+    // deletion clears the account's data but can never report success, and
+    // the start-up cleanup of every recorded account stops. This pins what
+    // the code does today; it is not a requirement.
+    test('with an undecryptable record, a confirmed deletion reports failure '
+        'every time and the record stays', () async {
+      plugin.seed(recordKey, jsonEncode([a]), readable: false);
+      final cleanup = DeletedAccountCleanup(
+        records: records,
+        operations: operations,
+        drafts: drafts(),
+        exports: ExportSharing(
+          currentAccountId: () => null,
+          temporaryDirectory: () async => temp,
+        ),
+        preferences: SecureDevicePreferences(storage),
+      );
+      expect(await cleanup.record(b), isFalse);
+      expect(await cleanup.run(b), isFalse);
+      expect(await cleanup.run(b), isFalse);
+      await resume();
+      expect(plugin.defaultEntries[recordKey], jsonEncode([a]));
+      expect(plugin.unreadable, contains('${defaultPrefix}_$recordKey'));
+      expect(plugin.wipes, [draftPrefix(b), draftPrefix(b)]);
+      expect(await operations.read(b), isEmpty);
     });
 
     test('keeps the record when the drafts cannot be cleared, and the next '
