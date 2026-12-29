@@ -455,8 +455,9 @@ void main() {
       await tester.tap(find.text('Expense CSV'));
       await tester.pumpAndSettle();
       final csv = tester
-          .widget<SelectableText>(find.byType(SelectableText))
-          .data!;
+          .widget<EditableText>(find.byType(EditableText))
+          .controller
+          .text;
       expect(csv, contains(testExpense.id));
       expect(csv, contains('"1000"'));
       expect(csv, contains('"AUD"'));

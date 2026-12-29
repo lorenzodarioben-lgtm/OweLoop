@@ -147,10 +147,12 @@ void main() {
       ExportSharing service, {
       String accountId = 'account-a',
       String kind = 'expenses',
+      bool Function()? isCurrent,
     }) => service.share(
       accountId: accountId,
       document: ExportDocument(kind: kind, text: 'new $kind', isJson: false),
       origin: const Rect.fromLTWH(0, 0, 50, 50),
+      isCurrent: isCurrent,
     );
     const blocked = 'oweloop-a-1.csv';
     String mine(String name) => '${account('account-a')}$sep$name';
@@ -468,6 +470,70 @@ void main() {
       );
       expect((current, overrides.opened.length), ('account-b', 1));
       expect(namesIn(account('account-a')), isEmpty);
+    });
+
+    group('an export whose request', () {
+      final stopped = throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'The sharing request is no longer current.',
+        ),
+      );
+
+      test('is no longer current touches no folder', () async {
+        await expectLater(export(service(), isCurrent: () => false), stopped);
+        expect(root.listSync(), isEmpty);
+      });
+
+      test('ends during the prune writes no file', () async {
+        var current = true;
+        seedAged(mine(blocked), hours: 25);
+        final overrides = _Cleanup(
+          account('account-a'),
+          mine(blocked),
+          blockedLast: false,
+          onDelete: () => current = false,
+        );
+        await expectLater(
+          IOOverrides.runWithIOOverrides(
+            () => export(service(), isCurrent: () => current),
+            overrides,
+          ),
+          stopped,
+        );
+        expect(current, isFalse);
+        expect(overrides.opened, isEmpty, reason: 'no new file is opened');
+        expect(namesIn(account('account-a')), isEmpty);
+      });
+
+      test('ends while the file is written hands off nothing and removes the '
+          'file', () async {
+        var current = true;
+        final overrides = _Cleanup(
+          account('account-a'),
+          mine(blocked),
+          blockedLast: false,
+          onWrite: () => current = false,
+        );
+        await expectLater(
+          IOOverrides.runWithIOOverrides(
+            () => export(service(), isCurrent: () => current),
+            overrides,
+          ),
+          stopped,
+        );
+        expect((current, overrides.opened.length), (false, 1));
+        expect(namesIn(account('account-a')), isEmpty);
+      });
+
+      test('stays current is handed off', () async {
+        expect(
+          await export(service(shared), isCurrent: () => true),
+          ShareResultStatus.success,
+        );
+        expect(exportsIn('account-a'), {'expenses': 'new expenses'});
+      });
     });
 
     test('a cleanup failure keeps the stack of the failed deletion', () async {
