@@ -15,10 +15,11 @@ and settlement CSV text, including voided records. Minor-unit amounts remain
 decimal integers; personal JSON uses strings for monetary columns. CSV cells
 that could be spreadsheet formulas are escaped. CSV and personal JSON have
 explicit native file sharing as well as clipboard copy. Files live in the
-account's private temporary directory, with cancellation/error cleanup and
-24-hour expiry on the next share. Successful destination import still needs
-physical-device testing. Personal export includes readable templates and the
-caller's notification read markers.
+account's private temporary directory, with cancellation/error cleanup. Files
+older than 24 hours are eligible for automatic cleanup when the account next
+shares; one that cannot be deleted stays until a later cleanup succeeds.
+Successful destination import still needs physical-device testing. Personal
+export includes readable templates and the caller's notification read markers.
 
 ## Deletion policy implemented in code
 

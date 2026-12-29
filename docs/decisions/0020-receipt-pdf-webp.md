@@ -62,10 +62,11 @@ in the app would need a new rendering dependency.
   (same page and session), are checked at entry, before the write and again before
   the share sheet. A dismissed or failed handoff starts cleanup of its file at
   once (see the plugin copy below for when that cleanup keeps the file). A
-  completed or unreported one is kept so the destination can read it: OweLoop
-  deletes the account's files older than 24 hours when that account shares again,
-  so a file can stay longer if no share happens, and export cleanup (account
-  deletion, "clear temporary export files") removes it too. On Android the plugin
+  completed or unreported one is kept so the destination can read it. After 24
+  hours it is eligible for deletion, which OweLoop attempts when that account
+  shares again, so a file stays longer if no share happens or its deletion
+  fails. Export cleanup (account deletion, "clear temporary export files")
+  attempts it at any age. On Android the plugin
   copy below can go sooner. No PDF is rendered in OweLoop.
 - **Android plugin copy.** On Android, `share_plus` 13.3.1 copies every shared
   file, under the same name, into `share_plus/` inside the app's cache directory
@@ -79,9 +80,13 @@ in the app would need a new rendering dependency.
   is already gone, for example because the plugin emptied its folder, counts as
   cleaned up and the file is deleted. When the copy cannot be deleted, the file
   is kept so the 24-hour prune or export cleanup can still find the copy by name
-  later. Export cleanup, the prune and a dismissed handoff report that deletion
-  error; a failed handoff reports its original share error instead. This
-  qualifies [0013](0013-templates-and-export-snapshots.md)'s "Cancelled/error
+  later. Export cleanup attempts every file, then reports one error even if several
+  failed. A dismissed handoff reports the deletion error of its own file. The
+  prune is best effort: it attempts every eligible file, then the share continues
+  and the error is not shown. A failed handoff reports its original share error
+  instead. If a listed file is gone before the prune reads its age, its copy is
+  still deleted by that name. This qualifies
+  [0013](0013-templates-and-export-snapshots.md)'s "Cancelled/error
   files are deleted": a cancelled or failed handoff's file stays until a later
   cleanup when it or its plugin copy cannot be deleted. It never follows
   links, deletes directories or touches any other file, so one account's cleanup
@@ -89,6 +94,17 @@ in the app would need a new rendering dependency.
   account identifier. iOS makes no such copy, and the cleanup does nothing when
   the folder is absent. CSV and JSON data exports use the same path and get the
   same cleanup.
+- **One share at a time.** On Android a second handoff empties `share_plus/`
+  while the first destination may still be reading, and takes over the first
+  one's result callback. `ExportSharing` therefore refuses a share while another
+  is being prepared or is open, whichever account or screen starts it, and says
+  so. A refused share is not queued. The system can lose a result, so an open
+  share stops blocking others two minutes after its handoff. The CSV page or the
+  receipts section that started it stays busy while no result arrives; reopening
+  it clears that. It has no time limit of its own, because one that ended the
+  wait would discard the real result of a share that is only slow. The guard ends
+  when the result arrives, so a destination that is still reading after that can
+  lose the plugin's copy to the next share.
 - **Unchanged:** digest-bound intents, service-only completion and cleanup,
   restrictive Storage policies, no public or signed URLs, same-ID retry in memory,
   and a lost completion response never deletes a possibly ready object.

@@ -23,10 +23,16 @@ class ExportDocument {
 /// Only explicit user actions write private temporary files. Never use public
 /// storage. Files from successful or unknown handoffs are kept so destinations
 /// can finish reading; a dismissed or failed handoff starts cleanup of its
-/// file at once. Before writing, each share deletes the sharing account's files
-/// older than 24 hours, so a kept file can outlive 24 hours when no later share
-/// runs. Exports and downloaded private files, such as PDF receipts, share one
-/// account folder, so [clearAccount] and the 24-hour prune cover both.
+/// file at once. Before writing, each share tries to delete the sharing
+/// account's files older than 24 hours. That prune is best effort: a file
+/// system error does not stop the share, so a stale file it cannot delete stays
+/// on the device, unreported, until a later prune or [clearAccount] succeeds,
+/// and nothing is pruned while no share runs. Any other error is a defect and
+/// does stop the share.
+/// Exports and downloaded private files, such as PDF receipts, share one
+/// account folder, so [clearAccount] and the prune cover both. A file that is
+/// already gone, for example deleted by a cleanup running at the same time,
+/// counts as cleaned up.
 /// On Android, share_plus copies each shared file into `<temp>/share_plus/`
 /// under the same name and empties that folder when the next share starts.
 /// That folder is shared by all accounts, so OweLoop deletes a copy there only
@@ -34,19 +40,35 @@ class ExportDocument {
 /// handoff's own file on dismissal or failure, or with each file [clearAccount]
 /// or the prune removes. The copy is deleted first. A copy that is already
 /// gone counts as cleaned up. If deleting the copy fails, the file is kept, so
-/// the prune or [clearAccount] can still find the copy by its name later; a
-/// failed handoff then reports the share error, not the cleanup error.
-/// Cleanup never follows links or deletes directories.
+/// the prune or [clearAccount] can still find the copy by its name later. A
+/// dismissed handoff reports a cleanup error; a failed one reports the share
+/// error instead. Cleanup never follows links or deletes directories.
+/// One share runs at a time, whatever its account: on Android a second one
+/// deletes the copy an open one handed off and takes over its result. Another
+/// is refused with [ShareInProgressException], never queued. A share whose
+/// result does not come within [shareLimit] of its handoff stops blocking.
 class ExportSharing {
   ExportSharing({
     required this.currentAccountId,
     Future<Directory> Function()? temporaryDirectory,
     Future<ShareResult> Function(ShareParams)? transport,
+    Duration Function()? uptime,
   }) : temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
-       transport = transport ?? SharePlus.instance.share;
+       transport = transport ?? SharePlus.instance.share,
+       uptime = uptime ?? (() => _clock.elapsed);
+
+  /// How long an open share refuses others. The system can lose a result, so
+  /// without a limit sharing could stay blocked until the app restarts.
+  static const shareLimit = Duration(minutes: 2);
+  static final _clock = Stopwatch()..start();
   final String? Function() currentAccountId;
   final Future<Directory> Function() temporaryDirectory;
   final Future<ShareResult> Function(ShareParams) transport;
+
+  /// Time that only moves forward, which the wall clock does not.
+  final Duration Function() uptime;
+  _OpenShare? _open;
+
   void _check(String account, [bool Function()? isCurrent]) {
     if (currentAccountId() != account) {
       throw StateError('Account changed. Generate a new export.');
@@ -65,21 +87,59 @@ class ExportSharing {
     );
   }
 
-  /// Throws the first deletion error, after which a retry resumes the cleanup.
+  /// Attempts every file of this account listed when it starts, as
+  /// [_deleteFiles] describes, and throws one error if any could not be deleted.
   Future<void> clearAccount(String account) async {
     final directory = await _directory(account);
-    if (await directory.exists()) {
-      for (final item in directory.listSync(followLinks: false)) {
-        if (item is File) await _deleteWithCopy(directory, item);
+    if (!await directory.exists()) return;
+    await _deleteFiles(directory);
+  }
+
+  /// Attempts every file in an account [directory], or only those last modified
+  /// before [cutoff], so a file that cannot be checked or deleted does not keep
+  /// the others, then throws the first error, but any other error before a
+  /// [FileSystemException], which the prune ignores. A retry resumes with the
+  /// files that remain.
+  Future<void> _deleteFiles(Directory directory, {DateTime? cutoff}) async {
+    (Object, StackTrace)? failure;
+    for (final item in directory.listSync(followLinks: false)) {
+      if (item is! File) continue;
+      try {
+        if (cutoff == null || await _isStale(item, cutoff)) {
+          await _deleteWithCopy(directory, item);
+        }
+      } catch (error, stackTrace) {
+        if (failure == null ||
+            (failure.$1 is FileSystemException &&
+                error is! FileSystemException)) {
+          failure = (error, stackTrace);
+        }
       }
+    }
+    if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
+  }
+
+  /// Whether [file] was last modified before [cutoff]. A file that is gone
+  /// since it was listed also counts: only its name still leads to the plugin's
+  /// copy, which nothing would delete later.
+  Future<bool> _isStale(File file, DateTime cutoff) async {
+    try {
+      return (await file.lastModified()).isBefore(cutoff);
+    } on PathNotFoundException {
+      return true;
     }
   }
 
   /// Deletes the plugin's copy before [file], one of this account's files, so
   /// a failure keeps [file] and with it the name a retry needs for the copy.
+  /// Only a missing [file] counts as deleted; any other error is thrown.
   Future<void> _deleteWithCopy(Directory directory, File file) async {
     await _clearPluginCopy(directory, file.uri.pathSegments.last);
-    await file.delete();
+    try {
+      await file.delete();
+    } on PathNotFoundException {
+      // Already gone, for example deleted by another share's prune.
+    }
   }
 
   /// The plugin's `<temp>/share_plus` folder, found from an account
@@ -184,20 +244,56 @@ class ExportSharing {
     required Rect origin,
     bool Function()? isCurrent,
   }) async {
+    final open = _open;
+    if (open != null && uptime() - open.since < shareLimit) {
+      throw const ShareInProgressException();
+    }
+    final own = _open = _OpenShare(uptime());
+    try {
+      return await _prepareAndHandOff(
+        own,
+        accountId: accountId,
+        bytes: bytes,
+        filename: filename,
+        mimeType: mimeType,
+        title: title,
+        origin: origin,
+        isCurrent: isCurrent,
+      );
+    } finally {
+      // A later share may have replaced one that outlived its limit.
+      if (identical(_open, own)) _open = null;
+    }
+  }
+
+  Future<ShareResultStatus> _prepareAndHandOff(
+    _OpenShare own, {
+    required String accountId,
+    required List<int> bytes,
+    required String filename,
+    required String mimeType,
+    required String title,
+    required Rect origin,
+    required bool Function()? isCurrent,
+  }) async {
     final directory = await _directory(accountId);
     await directory.create(recursive: true);
     final cutoff = DateTime.now().subtract(const Duration(hours: 24));
-    for (final item in directory.listSync(followLinks: false)) {
-      if (item is File && (await item.lastModified()).isBefore(cutoff)) {
-        await _deleteWithCopy(directory, item);
-      }
+    try {
+      await _deleteFiles(directory, cutoff: cutoff);
+    } on FileSystemException {
+      // Refusing the share would not remove what could not be listed or
+      // deleted. It stays for the next prune or [clearAccount].
     }
+    // The account can change during the prune, so check before writing.
     _check(accountId, isCurrent);
     final file = File('${directory.path}${Platform.pathSeparator}$filename');
     await file.writeAsBytes(bytes, flush: true);
     final ShareResult result;
     try {
       _check(accountId, isCurrent);
+      if (!identical(_open, own)) throw const ShareInProgressException();
+      own.since = uptime();
       result = await transport(
         ShareParams(
           files: [XFile(file.path, mimeType: mimeType)],
@@ -224,6 +320,12 @@ class ExportSharing {
   }
 }
 
+/// The share that holds the single slot, [since] it started or was handed off.
+class _OpenShare {
+  _OpenShare(this.since);
+  Duration since;
+}
+
 const _maxShareBytes = 20 * 1024 * 1024;
 
 final exportSharingProvider = Provider<ExportSharing>(
@@ -240,3 +342,14 @@ String shareOutcomeMessage(ShareResultStatus status) => switch (status) {
   ShareResultStatus.unavailable =>
     'The destination did not report an outcome. Check it before retrying.',
 };
+
+/// A share refused because another one is still open, or stopped before its
+/// handoff because another replaced it after [ExportSharing.shareLimit].
+/// Nothing is handed off for either. A refused share writes no file; a replaced
+/// one may have, and that file is cleaned up as after a failed handoff.
+class ShareInProgressException implements Exception {
+  const ShareInProgressException();
+}
+
+const shareInProgressMessage =
+    'Another share is still open. Finish it, then try again. If you see no share sheet, try again in two minutes.';

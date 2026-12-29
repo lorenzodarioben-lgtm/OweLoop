@@ -245,10 +245,12 @@ void main() {
       test('so an interrupted prune can be retried', () async {
         final old = original('account-a', 'oweloop-receipt-1.pdf', hours: 25);
         final copy = seed('oweloop-receipt-1.pdf');
-        await expectLater(
-          obstructed(() => share(sharing(copy: false))),
-          denied,
+        expect(
+          await obstructed(() => share(sharing(copy: false))),
+          ShareResultStatus.success,
+          reason: 'an automatic prune is best effort',
         );
+        expect(overrides.deletes, 1, reason: 'the prune tried the copy');
         expect((old.existsSync(), copy.existsSync()), (true, true));
         await share(sharing(copy: false));
         expect((old.existsSync(), copy.existsSync()), (false, false));

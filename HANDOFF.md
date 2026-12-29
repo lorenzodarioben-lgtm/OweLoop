@@ -164,8 +164,12 @@ transfer/archive, then delete. Preserve descriptions/financial audit snapshots;
 this technical retention policy still needs a published privacy notice.
 
 Sharing writes UTF-8 with explicit MIME to an account-private temporary folder,
-rejects >20 MiB, deletes cancellation/error files and prunes files older than24 h on
-next share. Successful/unknown handoffs retain files so the destination can read.
+rejects >20 MiB and deletes cancellation/error files. Files older than 24 h are
+eligible for cleanup on that account's next share. That cleanup is best effort: a
+file it cannot delete stays, unreported, and the share continues. The explicit
+cleanup attempts every file, then reports one error if any failed. Only one share
+runs at a time (ADR 0020).
+Successful/unknown handoffs retain files so the destination can read.
 A share sheet result never proves import. Clear exports/drafts must not clear
 unknown operations. Notification read markers never grant source access.
 
