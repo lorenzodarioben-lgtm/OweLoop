@@ -4,28 +4,42 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
 import '../../../core/operations/client_operation_id.dart';
+import '../../authentication/state/authentication_providers.dart';
+import '../../balances/state/balances_providers.dart';
 import '../../expenses/domain/exact_money.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../expenses/validation/expense_validators.dart';
 import '../../groups/domain/group_models.dart';
-import '../../groups/state/group_data_refresh_coordinator.dart';
 import '../../groups/state/groups_providers.dart';
 import '../../groups/state/groups_state.dart';
 import '../domain/settlement_models.dart';
 import '../state/settlements_providers.dart';
 
-class RecordSettlementScreen extends ConsumerStatefulWidget {
+class RecordSettlementScreen extends StatelessWidget {
   const RecordSettlementScreen({required this.groupId, this.draft, super.key});
 
   final String groupId;
   final SettlementDraft? draft;
 
+  /// The router keeps this page when only the group in its path changes. The
+  /// key starts a new form then: one group's entries and operation ID must
+  /// never be sent for another.
   @override
-  ConsumerState<RecordSettlementScreen> createState() =>
-      _RecordSettlementScreenState();
+  Widget build(BuildContext context) =>
+      _GroupSettlement(key: ValueKey(groupId), groupId: groupId, draft: draft);
 }
 
-class _RecordSettlementScreenState
-    extends ConsumerState<RecordSettlementScreen> {
+class _GroupSettlement extends ConsumerStatefulWidget {
+  const _GroupSettlement({required this.groupId, this.draft, super.key});
+
+  final String groupId;
+  final SettlementDraft? draft;
+
+  @override
+  ConsumerState<_GroupSettlement> createState() => _GroupSettlementState();
+}
+
+class _GroupSettlementState extends ConsumerState<_GroupSettlement> {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
   String? _payingMemberId;
@@ -33,6 +47,34 @@ class _RecordSettlementScreenState
   DateTime _settledOn = DateTime.now();
   bool _hasInitialized = false;
   String? _operationId;
+
+  /// The settlement was confirmed. This form never sends again, whatever is
+  /// edited and however long the refresh that follows takes.
+  bool _isRecorded = false;
+
+  /// The authenticated session this form was opened under. A tap delivered
+  /// after a change, including one back to the same account, sends nothing.
+  Object? _session;
+
+  bool get _sessionIsCurrent =>
+      ref.read(authenticationControllerProvider).isCurrentSession(_session);
+
+  /// Whether the user is still on this form for [groupId]. A form being left
+  /// stays mounted while it animates out. The route alone misses a page
+  /// requested but not yet built; the location alone misses a second form for
+  /// the same group. A dialog open over the form does not count as leaving.
+  bool _isShowing(String groupId) {
+    final location = GoRouter.of(context).state;
+    return (ModalRoute.of(context)?.isActive ?? false) &&
+        location.fullPath == AppRoutes.newSettlement &&
+        location.pathParameters['groupId'] == groupId;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _session = ref.read(authenticationControllerProvider).authenticatedSession;
+  }
 
   @override
   void dispose() {
@@ -88,6 +130,7 @@ class _RecordSettlementScreenState
   }
 
   Future<void> _submit(AppGroup group) async {
+    if (_isRecorded || !mounted || !_sessionIsCurrent) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_payingMemberId == null || _receivingMemberId == null) return;
     if (_payingMemberId == _receivingMemberId) {
@@ -99,6 +142,8 @@ class _RecordSettlementScreenState
       currencyCode: group.currencyCode,
     );
     if (amount == null || amount.minorUnits <= 0) return;
+    // Outlives this form, which the user may leave before the result arrives.
+    final app = Navigator.of(context, rootNavigator: true).context;
     final settlement = await ref
         .read(settlementCreationControllerProvider)
         .record(
@@ -115,20 +160,60 @@ class _RecordSettlementScreenState
             operationId: _operationId ??= ClientOperationId.generate().value,
           ),
         );
-    if (settlement == null || !mounted) return;
-    await ref
-        .read(
-          groupDataRefreshCoordinatorProvider((
-            groupId: group.id,
-            currencyCode: group.currencyCode,
-          )),
-        )
-        .refresh();
-    if (mounted) context.go(AppRoutes.groupDetailPath(group.id));
+    if (settlement == null) return;
+    _isRecorded = true;
+    if (mounted) setState(() {});
+    if (!app.mounted) return;
+    final container = ProviderScope.containerOf(app, listen: false);
+    if (!container
+        .read(authenticationControllerProvider)
+        .isCurrentSession(_session)) {
+      return;
+    }
+    await _refreshSettled(container, group);
+    if (mounted && _sessionIsCurrent && _isShowing(group.id)) {
+      context.go(AppRoutes.groupDetailPath(group.id));
+    }
+  }
+
+  /// Reloads what a settlement changes on the group pages that are open, which
+  /// do not reload by themselves. A wider refresh would make the page discard
+  /// the result of another request in flight, such as Add guest, and could
+  /// join a refresh that read the balances before this settlement.
+  Future<void> _refreshSettled(ProviderContainer container, AppGroup group) {
+    final request = (groupId: group.id, currencyCode: group.currencyCode);
+    final balances = groupBalancesControllerProvider(request);
+    return Future.wait([
+      if (container.exists(balances)) container.read(balances).refresh(),
+      for (final history in [
+        settlementHistoryControllerProvider(request),
+        allSettlementHistoryControllerProvider(request),
+      ])
+        if (container.exists(history)) container.read(history).reload(),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
+    closeOnSessionChange(ref, context, () {});
+    ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
+    // Closing takes several frames; none may show what was entered before.
+    if (!_sessionIsCurrent) return const Scaffold();
+    if (_isRecorded) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Record settlement')),
+        body: _Recorded(
+          onLeave: () {
+            if (!_sessionIsCurrent) return;
+            context.go(AppRoutes.groupDetailPath(widget.groupId));
+          },
+        ),
+      );
+    }
     final groupState = ref
         .watch(groupDetailControllerProvider(widget.groupId))
         .state;
@@ -329,6 +414,32 @@ class _SettlementForm extends ConsumerWidget {
         ),
       )
       .toList();
+}
+
+/// Shown from the confirmed result until the group page opens, so that the
+/// user is never kept here by a slow refresh.
+class _Recorded extends StatelessWidget {
+  const _Recorded({required this.onLeave});
+
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: const Text(
+            'Settlement recorded.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(onPressed: onLeave, child: const Text('Back to group')),
+      ],
+    ),
+  );
 }
 
 class _Unavailable extends StatelessWidget {
