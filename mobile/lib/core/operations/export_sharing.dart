@@ -177,12 +177,14 @@ class ExportSharing {
     }
   }
 
+  /// Shares one generated export. [isCurrent] is checked as in [shareFile].
   Future<ShareResultStatus> share({
     required String accountId,
     required ExportDocument document,
     required Rect origin,
+    bool Function()? isCurrent,
   }) async {
-    _check(accountId);
+    _check(accountId, isCurrent);
     if (!RegExp(r'^[a-z-]+$').hasMatch(document.kind)) {
       throw const FormatException('Invalid export kind.');
     }
@@ -197,6 +199,7 @@ class ExportSharing {
       mimeType: document.mimeType,
       title: 'OweLoop export',
       origin: origin,
+      isCurrent: isCurrent,
     );
   }
 
