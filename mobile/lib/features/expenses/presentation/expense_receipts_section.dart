@@ -208,6 +208,8 @@ class _ExpenseReceiptsSectionState
         _notice = null;
         _image = bytes;
       });
+    } on ShareInProgressException {
+      if (live()) setState(() => _notice = shareInProgressMessage);
     } catch (_) {
       if (live()) {
         setState(

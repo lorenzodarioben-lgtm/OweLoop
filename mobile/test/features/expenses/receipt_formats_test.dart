@@ -396,6 +396,27 @@ void main() {
     );
   });
 
+  testWidgets('a PDF opened while another share is open says so', (
+    tester,
+  ) async {
+    final repo = ReceiptFake(mimes: ['application/pdf'])..ready = true;
+    final sharing = ShareFake()
+      ..pending = (Completer()
+        ..future.ignore()
+        ..completeError(const ShareInProgressException()));
+    await open(tester, repo, sharing);
+    await tester.tap(find.text('Open PDF receipt 1'));
+    await tester.pumpAndSettle();
+    expect(find.text(shareInProgressMessage), findsOneWidget);
+    expect(find.textContaining('Receipt could not be opened'), findsNothing);
+    // Nothing stays blocked once that share has ended.
+    sharing.pending = null;
+    await tester.tap(find.text('Open PDF receipt 1'));
+    await tester.pumpAndSettle();
+    expect(find.text(handedOff), findsOneWidget);
+    expect(find.text(shareInProgressMessage), findsNothing);
+  });
+
   testWidgets('a PDF download finishing after sign-out is not handed off', (
     tester,
   ) async {

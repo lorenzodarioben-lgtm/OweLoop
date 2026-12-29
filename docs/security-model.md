@@ -90,7 +90,9 @@ Personal export returns the caller's private data and readable shared ledgers.
 CSV quotes values and neutralizes spreadsheet formulas; monetary fields stay
 integer text. Exports require explicit copy/share. Files use account-scoped
 private temporary directories, explicit MIME, a 20 MiB cap, cancellation/error
-cleanup and 24-hour expiry on the next share. Account changes block sharing
+cleanup, and best-effort cleanup on the account's next share of files older than
+24 hours. That age makes a file eligible; it does not guarantee deletion by then,
+because no share may follow or a deletion may fail. Account changes block sharing
 the prior account's document. Destination-app import needs device verification.
 
 Template configuration is group-readable, creator/admin-writable and validated

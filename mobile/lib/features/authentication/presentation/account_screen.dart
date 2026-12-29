@@ -100,6 +100,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                               ),
                             );
                           }
+                        } on ShareInProgressException {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(shareInProgressMessage),
+                              ),
+                            );
+                          }
                         } catch (_) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
