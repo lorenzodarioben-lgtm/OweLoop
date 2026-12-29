@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router.dart';
+import '../../authentication/state/authentication_providers.dart';
 import '../../balances/domain/balance_models.dart';
 import '../../balances/state/balances_providers.dart';
 import '../../balances/state/balances_state.dart';
+import '../../expenses/presentation/session_bound_dialog.dart';
 import '../../groups/domain/group_models.dart';
 import '../../settlements/domain/settlement_models.dart';
 import '../domain/repayment_suggestion_models.dart';
@@ -17,6 +19,12 @@ class RepaymentSuggestionsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Rebuilds for each session, so the suggestions are bound to the new one.
+    ref.watch(
+      authenticationControllerProvider.select(
+        (value) => value.authenticatedSession,
+      ),
+    );
     final request = (groupId: group.id, currencyCode: group.currencyCode);
     final state = ref.watch(groupBalancesControllerProvider(request)).state;
     if (state.status != GroupBalancesStatus.ready) {
@@ -47,17 +55,32 @@ class RepaymentSuggestionsSection extends ConsumerWidget {
             _SuggestionListItem(
               suggestion: suggestion,
               canRecord: !group.isArchived && !suggestion.involvesRemovedMember,
-              onRecord: () => context.go(
-                AppRoutes.newSettlementPath(group.id),
-                extra: SettlementDraft(
-                  payingMemberId: suggestion.payingMember.groupMemberId,
-                  receivingMemberId: suggestion.receivingMember.groupMemberId,
-                  amount: suggestion.amount,
-                ),
-              ),
+              onRecord: _record(context, ref, suggestion),
             ),
       ],
     );
+  }
+
+  /// Binds the draft for [suggestion] to the session this section is built in.
+  /// A tap delivered after a session change, before the next frame, opens
+  /// nothing.
+  VoidCallback _record(
+    BuildContext context,
+    WidgetRef ref,
+    RepaymentSuggestion suggestion,
+  ) {
+    final draft = bindToSession(
+      ref,
+      SettlementDraft(
+        payingMemberId: suggestion.payingMember.groupMemberId,
+        receivingMemberId: suggestion.receivingMember.groupMemberId,
+        amount: suggestion.amount,
+      ),
+    );
+    return () {
+      if (isStaleRouteExtra(ref, draft)) return;
+      context.go(AppRoutes.newSettlementPath(group.id), extra: draft);
+    };
   }
 
   List<RepaymentSuggestion>? _suggestionsFor(List<GroupBalance> balances) {

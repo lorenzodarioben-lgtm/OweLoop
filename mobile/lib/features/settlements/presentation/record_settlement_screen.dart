@@ -56,6 +56,10 @@ class _GroupSettlementState extends ConsumerState<_GroupSettlement> {
   /// after a change, including one back to the same account, sends nothing.
   Object? _session;
 
+  /// The draft was not bound to the session this form opened in, such as after
+  /// a change between the tap and this page. The form shows nothing and closes.
+  bool _stale = false;
+
   bool get _sessionIsCurrent =>
       ref.read(authenticationControllerProvider).isCurrentSession(_session);
 
@@ -74,6 +78,7 @@ class _GroupSettlementState extends ConsumerState<_GroupSettlement> {
   void initState() {
     super.initState();
     _session = ref.read(authenticationControllerProvider).authenticatedSession;
+    _stale = closeIfStaleRouteExtra(this, widget.draft);
   }
 
   @override
@@ -201,6 +206,7 @@ class _GroupSettlementState extends ConsumerState<_GroupSettlement> {
         (value) => value.authenticatedSession,
       ),
     );
+    if (_stale) return const Scaffold();
     // Closing takes several frames; none may show what was entered before.
     if (!_sessionIsCurrent) return const Scaffold();
     if (_isRecorded) {
