@@ -185,13 +185,13 @@ class RecordingDevicePreferences extends MemoryDevicePreferences {
 
 /// The account-deletion fakes, wired into [app] before it starts.
 class AccountDeleteFakes {
-  AccountDeleteFakes(SessionApp app)
+  AccountDeleteFakes(SessionApp app, {DeletedAccountCleanupStore? store})
     : account = RecordingAccountRepository(app.log, app.session.auth),
       operations = RecordingOperationStore(app.log),
       exports = RecordingExportSharing(app.log),
       preferences = RecordingDevicePreferences(app.log) {
     app.overrides.addAll([
-      deletedAccountCleanupStoreProvider.overrideWithValue(records),
+      deletedAccountCleanupStoreProvider.overrideWithValue(store ?? records),
       accountRepositoryProvider.overrideWithValue(account),
       financialOperationStoreProvider.overrideWithValue(operations),
       exportSharingProvider.overrideWithValue(exports),
@@ -204,7 +204,8 @@ class AccountDeleteFakes {
   final RecordingExportSharing exports;
   final RecordingDevicePreferences preferences;
 
-  /// Cleanup records; they write nothing to the call log.
+  /// Cleanup records, unless a store was given; they write nothing to the
+  /// call log.
   final records = MemoryDeletedAccountCleanupStore();
 }
 
@@ -249,6 +250,12 @@ class FailingPkceStorage extends GotrueAsyncStorage {
       throw StateError('storage unavailable');
 }
 
+/// PKCE storage whose removal never answers.
+class StalledPkceStorage extends FailingPkceStorage {
+  @override
+  Future<void> removeItem({required String key}) => Completer<void>().future;
+}
+
 /// The real repository over a real client whose HTTP is faked. The
 /// delete-account function runs [during] before it answers, so a test can
 /// change the local session while the deletion is in flight. A refresh runs
@@ -262,6 +269,7 @@ class DeleteHarness {
     this.logoutStatus = 204,
     this.refreshTo,
     bool pkceFails = false,
+    GotrueAsyncStorage? pkceStorage,
     Future<void> Function(DeleteHarness)? during,
     Future<void> Function(DeleteHarness)? duringRefresh,
   }) {
@@ -270,7 +278,7 @@ class DeleteHarness {
       'public-test-key',
       authOptions: AuthClientOptions(
         autoRefreshToken: false,
-        pkceAsyncStorage: pkceFails ? FailingPkceStorage() : null,
+        pkceAsyncStorage: pkceFails ? FailingPkceStorage() : pkceStorage,
       ),
       httpClient: MockClient((request) async {
         if (request.url.path == '/functions/v1/delete-account') {

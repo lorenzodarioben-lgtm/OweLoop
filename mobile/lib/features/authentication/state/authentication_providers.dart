@@ -9,7 +9,7 @@ import '../data/supabase_profile_repository.dart';
 import 'authentication_controller.dart';
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  return SupabaseAuthRepository(Supabase.instance.client);
+  return SupabaseAuthRepository.withDefaultStorage(Supabase.instance.client);
 });
 
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {

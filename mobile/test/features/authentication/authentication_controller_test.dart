@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/features/authentication/data/supabase_auth_repository.dart';
 import 'package:oweloop/features/authentication/domain/auth_models.dart';
@@ -43,6 +45,8 @@ void main() {
       await controller.initialize();
 
       await controller.signIn(email: testUser.email, password: 'long-enough');
+      // The SDK's signedIn event loads the profile after signIn returns.
+      await pumpEventQueue();
 
       expect(controller.state.status, AuthenticationStatus.profileSetup);
     },
@@ -69,6 +73,8 @@ void main() {
     await controller.initialize();
 
     await controller.signUp(email: testUser.email, password: 'long-enough');
+    // The SDK's signedIn event loads the profile after signUp returns.
+    await pumpEventQueue();
 
     expect(controller.state.status, AuthenticationStatus.profileSetup);
   });
@@ -97,6 +103,51 @@ void main() {
     expect(authRepository.resentVerificationEmail, testUser.email);
     expect(controller.state.status, AuthenticationStatus.verificationPending);
     expect(controller.state.noticeMessage, contains('If confirmation'));
+  });
+
+  group('a signed-out event that arrives late while verification is '
+      'pending', () {
+    setUp(() async {
+      authRepository.signUpResult = SignUpResult.verificationRequired(
+        email: testUser.email,
+      );
+      await controller.initialize();
+      await controller.signUp(email: testUser.email, password: 'long-enough');
+      expect(controller.state.status, AuthenticationStatus.verificationPending);
+    });
+
+    Future<void> deliverSignedOut() async {
+      authRepository.emit(
+        const AuthSessionEvent(type: AuthSessionEventType.signedOut),
+      );
+      await pumpEventQueue();
+    }
+
+    test('leaves it pending for the same address', () async {
+      await deliverSignedOut();
+
+      expect(controller.state.status, AuthenticationStatus.verificationPending);
+      expect(controller.state.pendingEmail, testUser.email);
+    });
+
+    test('leaves a resend in flight to finish', () async {
+      final gate = authRepository.resendVerificationGate = Completer<void>();
+      final resend = controller.resendVerification();
+      await pumpEventQueue();
+
+      await deliverSignedOut();
+      expect(controller.state.isSubmitting, isTrue);
+      gate.complete();
+      await resend;
+
+      expect(controller.state.status, AuthenticationStatus.verificationPending);
+      expect(controller.state.isSubmitting, isFalse);
+      expect(
+        controller.state.noticeMessage,
+        'If confirmation is still needed, a new verification email will '
+        'arrive shortly.',
+      );
+    });
   });
 
   test('requests password recovery with enumeration-safe feedback', () async {

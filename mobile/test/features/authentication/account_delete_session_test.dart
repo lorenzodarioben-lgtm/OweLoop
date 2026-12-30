@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/app/router.dart';
+import 'package:oweloop/core/operations/deleted_account_cleanup_notice.dart';
+import 'package:oweloop/core/operations/deleted_account_cleanup_store.dart';
 import 'package:oweloop/features/authentication/data/account_repository.dart';
 import 'package:oweloop/features/authentication/state/authentication_providers.dart';
 
@@ -21,10 +24,11 @@ final deleteButton = find.widgetWithText(OutlinedButton, 'Delete account');
 /// Starts as A on Account, with a saved draft and a device preference for
 /// each of A and B.
 Future<(SessionApp, AccountDeleteFakes)> openAccount(
-  WidgetTester tester,
-) async {
+  WidgetTester tester, {
+  DeletedAccountCleanupStore? store,
+}) async {
   final app = SessionApp();
-  final fakes = AccountDeleteFakes(app);
+  final fakes = AccountDeleteFakes(app, store: store);
   app.drafts.records[(testUser.id, testGroup.id)] = '{}';
   app.drafts.records[(otherUser.id, testGroup.id)] = '{}';
   fakes.preferences.values[testUser.id] = 'AUD';
@@ -154,6 +158,92 @@ void main() {
     expect(tester.takeException(), isNull);
     // Not disposed: under the widget-test binding the client's dispose never
     // completes, even in real time. It holds no timers (no auto refresh).
+    await tester.runAsync(harness.events.cancel);
+  });
+
+  // Neither the PKCE storage nor the first cleanup step answers, so neither a
+  // signedOut event nor the screen's accountDeleted() call can sign out.
+  testWidgets('a confirmed deletion leaves the Account page while the device '
+      'storage does not answer', (tester) async {
+    final (app, fakes) = await openAccount(tester);
+    final harness = DeleteHarness(pkceStorage: StalledPkceStorage());
+    await harness.signIn(testUser.id);
+    final auth = app.container.read(authenticationControllerProvider);
+    fakes.account.real = SupabaseAccountRepository(
+      harness.client,
+      onSignedOut: auth.deletedAccountSignedOut,
+    );
+    final cleanup = fakes.operations.holdWrite = Completer<void>();
+    await confirmDeletion(tester);
+    for (var i = 0; i < 20 && app.log.calls.length < 2; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(app.log.calls, [
+      'delete-account:${testUser.id}',
+      'ops-clear:${testUser.id}',
+      'exports-clear:${testUser.id}',
+      'prefs-clear:${testUser.id}',
+    ]);
+    expect(fakes.records.accounts, {testUser.id}, reason: 'still in flight');
+    expect(app.account, isNull);
+    expect(find.text('Delete account'), findsNothing);
+    expect(find.text('Sign in'), findsWidgets);
+
+    cleanup.complete();
+    await tester.pumpAndSettle();
+    expectACleared(app, fakes);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(harness.events.cancel);
+  });
+
+  testWidgets('a deletion whose record never lands leaves the Account page, '
+      'clears A and reports what may remain', (tester) async {
+    final landed = Completer<void>();
+    FlutterSecureStorage.setMockInitialValues({});
+    final (app, fakes) = await openAccount(
+      tester,
+      store: SecureDeletedAccountCleanupStore(
+        const FlutterSecureStorage(),
+        flush: () => landed.future,
+      ),
+    );
+    final harness = DeleteHarness();
+    await harness.signIn(testUser.id);
+    final auth = app.container.read(authenticationControllerProvider);
+    fakes.account.real = SupabaseAccountRepository(
+      harness.client,
+      onSignedOut: auth.deletedAccountSignedOut,
+    );
+    await confirmDeletion(tester);
+    for (var i = 0; i < 20 && harness.sends.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(app.account, isNull);
+    expect(find.text('Delete account'), findsNothing);
+    expectACleared(app, fakes);
+    final notice = app.container.read(deletedAccountCleanupNoticeProvider);
+    expect(notice.accounts, isEmpty);
+
+    await tester.pump(const Duration(seconds: 20));
+    expect(notice.accounts, {testUser.id});
+    landed.complete();
+    await tester.pumpAndSettle();
+    expect(notice.accounts, isEmpty);
+    expectACleared(app, fakes);
+    expect(tester.takeException(), isNull);
     await tester.runAsync(harness.events.cancel);
   });
 
@@ -365,10 +455,13 @@ void main() {
         }
         await confirmDeletion(tester);
         await tester.pump();
-        expect(
-          app.log.calls.last,
-          last ? 'prefs-clear:${testUser.id}' : 'ops-clear:${testUser.id}',
-        );
+        expect(app.log.calls, [
+          'delete-account:${testUser.id}',
+          'ops-clear:${testUser.id}',
+          'exports-clear:${testUser.id}',
+          'prefs-clear:${testUser.id}',
+        ]);
+        expect(fakes.records.accounts, {testUser.id}, reason: 'in flight');
         final now = await app.session.change(tester, change, frame: false);
         await tester.pump(const Duration(seconds: 1));
         hold.complete();

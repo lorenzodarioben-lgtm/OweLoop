@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:oweloop/app/router.dart';
+import 'package:oweloop/features/authentication/domain/app_profile.dart';
 import 'package:oweloop/features/authentication/state/authentication_providers.dart';
 import 'package:oweloop/features/expenses/domain/expense_models.dart';
 import 'package:oweloop/features/expenses/presentation/add_expense_screen.dart';
@@ -145,17 +146,24 @@ class GatedApp extends SessionApp {
   GatedExpenses get expenses => _gated;
 }
 
-/// Signs A out with the repository failing, then runs microtasks without a
-/// frame. Fails unless the auth controller notified at least twice and kept
-/// A's session object.
-Future<void> failSignOut(WidgetTester tester, SessionApp app) async {
+/// Renames A to the same display name (the account screen's
+/// completeProfile path), then runs microtasks without a frame. The auth
+/// controller publishes a new state twice for the same session, as the real
+/// SDK allows. (A failed sign-out was the trigger here until the fake learned
+/// that gotrue removes the session before a sign-out can fail.) Fails unless
+/// the controller notified at least twice and kept A's session object.
+Future<void> notifyKeepingSession(WidgetTester tester, SessionApp app) async {
   final auth = app.container.read(authenticationControllerProvider);
   final session = auth.authenticatedSession;
   var notified = 0;
   void count() => notified++;
   auth.addListener(count);
-  app.session.auth.signOutError = StateError('offline');
-  await auth.signOut();
+  app.session.profiles.completeHandler = () async => AppProfile(
+    id: testUser.id,
+    displayName: 'Taylor',
+    onboardingCompletedAt: DateTime.utc(2026, 7, 28),
+  );
+  await auth.completeProfile(displayName: 'Taylor');
   await tester.idle();
   auth.removeListener(count);
   expect(notified, greaterThanOrEqualTo(2));
@@ -188,14 +196,14 @@ void main() {
       expect(draftMenu, findsOneWidget);
     });
 
-    // Control: a failed sign-out in the same pending-push window notifies
-    // the auth controller but keeps A's session, so it must not count as a
-    // session change.
-    testWidgets('${opener.name} push pending across a failed sign-out '
-        'opens A form', (tester) async {
+    // Control: a same-session notification in the same pending-push window
+    // notifies the auth controller but keeps A's session, so it must not
+    // count as a session change.
+    testWidgets('${opener.name} push pending across a same-session '
+        'notification opens A form', (tester) async {
       final app = await opener.reach(tester);
       await tester.tap(opener.button);
-      await failSignOut(tester, app);
+      await notifyKeepingSession(tester, app);
       expect(find.byType(AddExpenseScreen), findsNothing);
       await tester.pumpAndSettle();
       expect(find.byType(AddExpenseScreen), findsOneWidget);
@@ -421,13 +429,12 @@ void main() {
     });
   }
 
-  // Control for the session-change cases on an open form: a failed sign-out
-  // notifies but keeps A's session, so the form stays with A's typed text.
-  testWidgets('an open form keeps its text across a failed sign-out', (
-    tester,
-  ) async {
+  // Control for the session-change cases on an open form: a same-session
+  // notification keeps A's session, so the form stays with A's typed text.
+  testWidgets('an open form keeps its text across a same-session '
+      'notification', (tester) async {
     final app = await openBlankForm(tester);
-    await failSignOut(tester, app);
+    await notifyKeepingSession(tester, app);
     await tester.pumpAndSettle();
     expect(find.byType(AddExpenseScreen), findsOneWidget);
     expect(formStrings(tester), contains(unsentDescription));

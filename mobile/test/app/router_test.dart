@@ -188,5 +188,67 @@ void main() {
         isNull,
       );
     });
+
+    test('sends a profile that failed to load to the unavailable screen, '
+        'never to setup or protected routes', () {
+      const unavailable = AuthenticationState.profileUnavailable(
+        user: user,
+        errorMessage: 'We could not reach OweLoop.',
+      );
+      for (final location in [
+        AppRoutes.home,
+        AppRoutes.profileSetup,
+        AppRoutes.pendingOperations,
+        AppRoutes.account,
+        AppRoutes.groupDetailPath('group-id'),
+        AppRoutes.signIn,
+      ]) {
+        expect(
+          authenticationRedirect(
+            authenticationState: unavailable,
+            location: location,
+          ),
+          AppRoutes.profileUnavailable,
+          reason: location,
+        );
+      }
+      expect(
+        authenticationRedirect(
+          authenticationState: unavailable,
+          location: AppRoutes.profileUnavailable,
+        ),
+        isNull,
+      );
+    });
+
+    test('keeps other states off the unavailable screen', () {
+      expect(
+        authenticationRedirect(
+          authenticationState: const AuthenticationState.signedOut(),
+          location: AppRoutes.profileUnavailable,
+        ),
+        AppRoutes.signIn,
+      );
+      expect(
+        authenticationRedirect(
+          authenticationState: AuthenticationState(
+            status: AuthenticationStatus.profileSetup,
+            user: user,
+          ),
+          location: AppRoutes.profileUnavailable,
+        ),
+        AppRoutes.profileSetup,
+      );
+      expect(
+        authenticationRedirect(
+          authenticationState: AuthenticationState(
+            status: AuthenticationStatus.authenticated,
+            user: user,
+          ),
+          location: AppRoutes.profileUnavailable,
+        ),
+        AppRoutes.home,
+      );
+    });
   });
 }

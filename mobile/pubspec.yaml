@@ -37,6 +37,8 @@ dependencies:
   flutter_riverpod: ^3.3.2
   go_router: ^17.3.0
   supabase_flutter: ^2.16.0
+  # Reports a failed removal of the saved session, which supabase_flutter drops.
+  shared_preferences: ^2.5.5
   flutter_dotenv: ^6.0.1
   flutter_secure_storage: ^11.2.0
   share_plus: ^13.3.1

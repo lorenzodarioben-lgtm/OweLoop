@@ -60,6 +60,7 @@ void main() {
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
+    await pumpEventQueue();
     expect(harness.sends, ['Bearer token-$accountA']);
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
@@ -81,6 +82,7 @@ void main() {
         return harness.confirmed();
       },
     );
+    await pumpEventQueue();
     expect(sendsSeen, [
       ['Bearer token-$accountA'],
     ]);
@@ -105,6 +107,7 @@ void main() {
     final currentWhileHeld = harness.current;
     release.complete();
     await deletion;
+    await pumpEventQueue();
     expect(harness.confirmations, [(accountA, 0)]);
     expect(logoutsWhileHeld, isEmpty);
     expect(currentWhileHeld, accountA);
@@ -157,6 +160,7 @@ void main() {
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
+    await pumpEventQueue();
     expect(harness.confirmations, [(accountA, 0)]);
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
@@ -176,6 +180,7 @@ void main() {
         accountId: accountA,
         onDeletionConfirmed: harness.confirmed,
       );
+      await pumpEventQueue();
       expect(harness.current, isNull);
       expect(harness.logouts, ['Bearer token-$accountA']);
     });
@@ -291,6 +296,7 @@ void main() {
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
+    await pumpEventQueue();
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
   });
@@ -306,6 +312,7 @@ void main() {
       accountId: accountA,
       onDeletionConfirmed: harness.confirmed,
     );
+    await pumpEventQueue();
     expect(harness.current, isNull);
     expect(harness.logouts, ['Bearer token-$accountA']);
     expect(await harness.signedOut(), 1, reason: 'only the in-flight sign-out');

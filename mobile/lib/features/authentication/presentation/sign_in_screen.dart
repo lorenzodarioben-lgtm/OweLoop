@@ -41,7 +41,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(authenticationControllerProvider).state;
+    final controller = ref.watch(authenticationControllerProvider);
+    final state = controller.state;
 
     return AuthScreenLayout(
       title: 'Welcome back',
@@ -51,6 +52,25 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (controller.savedSessionRemains) ...[
+              const AuthenticationMessage(
+                message:
+                    'You are signed out, but the saved sign-in could not be '
+                    'removed from this device. The account may be signed in '
+                    'again the next time OweLoop starts.',
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: controller.isClearingSavedSession
+                      ? null
+                      : controller.clearSavedSession,
+                  child: const Text('Remove saved sign-in'),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
             if (state.errorMessage case final message?) ...[
               AuthenticationMessage(message: message),
               const SizedBox(height: 20),

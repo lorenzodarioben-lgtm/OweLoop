@@ -7,6 +7,12 @@ enum AuthenticationStatus {
   verificationPending,
   passwordRecovery,
   profileSetup,
+
+  /// A signed-in user whose profile could not be loaded (offline, server or
+  /// token failure, or a profile for another identity). Not profile setup:
+  /// that is a loaded profile with no completion time (ADR 0004), or a
+  /// confirmed missing row.
+  profileUnavailable,
   authenticated,
 }
 
@@ -44,6 +50,15 @@ class AuthenticationState {
 
   const AuthenticationState.passwordRecovery({required AuthenticatedUser user})
     : this(status: AuthenticationStatus.passwordRecovery, user: user);
+
+  const AuthenticationState.profileUnavailable({
+    required AuthenticatedUser user,
+    required String errorMessage,
+  }) : this(
+         status: AuthenticationStatus.profileUnavailable,
+         user: user,
+         errorMessage: errorMessage,
+       );
 
   final AuthenticationStatus status;
   final AuthenticatedUser? user;

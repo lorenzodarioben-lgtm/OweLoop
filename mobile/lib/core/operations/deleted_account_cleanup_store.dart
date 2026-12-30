@@ -21,7 +21,8 @@ abstract interface class DeletedAccountCleanupStore {
   Future<void> add(String accountId);
 
   /// Persists earlier secure-storage writes, then removes [accountId]'s
-  /// record. If the persistence step fails, the record is kept.
+  /// record, after any earlier [add] has answered. If the persistence step
+  /// fails, the record is kept.
   Future<void> remove(String accountId);
 }
 
@@ -70,8 +71,7 @@ class SecureDeletedAccountCleanupStore implements DeletedAccountCleanupStore {
   @override
   Future<List<String>> pending() => _locked(_read);
 
-  /// On Android the disk fence confirms the record before the cleanup it
-  /// guards starts deleting.
+  /// On Android, completes only once the disk fence confirms the record.
   @override
   Future<void> add(String accountId) => _locked(() async {
     if (!deletedAccountIdPattern.hasMatch(accountId)) {

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../state/authentication_providers.dart';
+
 abstract interface class AccountRepository {
   Future<Map<String, dynamic>> exportPersonalData();
   Future<List<String>> deletionBlockers();
@@ -8,9 +10,10 @@ abstract interface class AccountRepository {
   /// Deletes [accountId], the account the caller confirmed, only while it
   /// is the device's current session; otherwise sends nothing and throws.
   /// Once the server confirms the deletion, and before any local sign-out,
-  /// awaits [onDeletionConfirmed]; an error it throws is ignored, because
-  /// the deletion stays confirmed. Returns normally only after a confirmed
-  /// deletion; any other outcome throws without calling it.
+  /// awaits [onDeletionConfirmed], for a limited time; an error it throws is
+  /// ignored, because the deletion stays confirmed. Returns normally only
+  /// after a confirmed deletion, without waiting for the local sign-out to
+  /// finish; any other outcome throws without calling it.
   Future<void> deleteAccount(
     String password, {
     required String accountId,
@@ -19,8 +22,21 @@ abstract interface class AccountRepository {
 }
 
 class SupabaseAccountRepository implements AccountRepository {
-  SupabaseAccountRepository(this.client);
+  SupabaseAccountRepository(
+    this.client, {
+    this.onSignedOut,
+    this.confirmationLimit = const Duration(seconds: 20),
+  });
   final SupabaseClient client;
+
+  /// Called with the deleted account once its local session is gone. The
+  /// SDK's own signedOut event waits for the device storage, and does not come
+  /// at all if that fails.
+  final void Function(String accountId)? onSignedOut;
+
+  /// How long the confirmation callback can hold up the sign-out. Longer than
+  /// the 15 s limit of the disk fence (`flushSecureStorage`) it can wait for.
+  final Duration confirmationLimit;
   @override
   Future<Map<String, dynamic>> exportPersonalData() async =>
       Map<String, dynamic>.from(
@@ -73,20 +89,24 @@ class SupabaseAccountRepository implements AccountRepository {
     // Before the sign-out, so that what the callback persists is not lost
     // to an app exit during the sign-out.
     try {
-      await onDeletionConfirmed();
+      await onDeletionConfirmed().timeout(confirmationLimit);
     } catch (_) {}
     // Auth may already have removed the server session. Clear the local copy
     // only while it still belongs to the deleted account: a local sign-out
     // ends whichever session is current, and another account may have
     // signed in while the deletion or the callback was in flight.
-    if (client.auth.currentUser?.id != accountId) return;
+    final currentId = client.auth.currentUser?.id;
+    if (currentId != null && currentId != accountId) return;
     // The deletion is confirmed, and that is what this method reports. gotrue
-    // removes the local session before anything here can throw: Auth
-    // rejecting the deleted user's token, or device storage failing, which is
-    // not an AuthException.
-    try {
-      await client.auth.signOut(scope: SignOutScope.local);
-    } catch (_) {}
+    // removes the local session before its first await (gotrue 2.26.0
+    // gotrue_client.dart:979-1011). What follows can fail or never finish:
+    // the device storage, then Auth, which can reject the deleted user's
+    // token. Neither changes the result, so neither is waited for. With no
+    // session left there is nothing to sign out, only the app to tell.
+    if (currentId != null) {
+      client.auth.signOut(scope: SignOutScope.local).ignore();
+    }
+    onSignedOut?.call(accountId);
   }
 }
 
@@ -99,5 +119,10 @@ class AccountOperationException implements Exception {
 }
 
 final accountRepositoryProvider = Provider<AccountRepository>(
-  (ref) => SupabaseAccountRepository(Supabase.instance.client),
+  (ref) => SupabaseAccountRepository(
+    Supabase.instance.client,
+    onSignedOut: (accountId) => ref
+        .read(authenticationControllerProvider)
+        .deletedAccountSignedOut(accountId),
+  ),
 );
