@@ -122,8 +122,9 @@ void main() {
       await tester.tap(find.text('Export personal data'));
       await tester.pumpAndSettle();
       final text = tester
-          .widget<SelectableText>(find.byType(SelectableText))
-          .data!;
+          .widget<EditableText>(find.byType(EditableText))
+          .controller
+          .text;
       expect(text, contains('"total_amount_minor": "9223372036854775807"'));
       expect(text, contains(testUser.id));
     },

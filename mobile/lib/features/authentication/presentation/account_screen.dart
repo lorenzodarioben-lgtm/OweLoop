@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../expenses/presentation/session_bound_dialog.dart';
 import '../data/account_repository.dart';
@@ -9,8 +8,8 @@ import '../state/authentication_providers.dart';
 import '../validation/auth_validators.dart';
 import '../../../core/operations/deleted_account_cleanup.dart';
 import '../../../core/operations/deleted_account_cleanup_notice.dart';
-import '../../../core/operations/export_sharing.dart';
 import 'device_settings_section.dart';
+import 'personal_export_page.dart';
 
 class AccountScreen extends ConsumerStatefulWidget {
   const AccountScreen({super.key});
@@ -26,6 +25,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
 
   /// The session this page was last built in.
   Object? _built;
+
+  /// The session whose personal export is running or open. Only that session
+  /// is kept busy by it.
+  Object? _exporting;
   @override
   void initState() {
     super.initState();
@@ -40,10 +43,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     super.dispose();
   }
 
+  /// Requests and shows the personal data for the session this page was built
+  /// in. Once that session ends, an answer is dropped and an open export page
+  /// closes itself.
   Future<void> _export() async {
-    final accountId = ref.read(authenticationControllerProvider).state.user?.id;
-    if (accountId == null) return;
-    setState(() => _busy = true);
+    final auth = ref.read(authenticationControllerProvider);
+    if (!auth.isCurrentSession(_built)) return;
+    final session = auth.authenticatedSession;
+    final accountId = auth.state.user?.id;
+    if (accountId == null || identical(_exporting, session)) return;
+    setState(() => _exporting = session);
     try {
       final data = await ref
           .read(accountRepositoryProvider)
@@ -63,98 +72,36 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         return value;
       }
 
-      final text = const JsonEncoder.withIndent('  ').convert(exact(data));
-      if (mounted &&
-          ref.read(authenticationControllerProvider).state.user?.id ==
-              accountId) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (context) => Scaffold(
-              appBar: AppBar(
-                title: const Text('Personal data export'),
-                actions: [
-                  Builder(
-                    builder: (buttonContext) => IconButton(
-                      tooltip: 'Share JSON file',
-                      icon: const Icon(Icons.share),
-                      onPressed: () async {
-                        final box =
-                            buttonContext.findRenderObject()! as RenderBox;
-                        try {
-                          final result = await ref
-                              .read(exportSharingProvider)
-                              .share(
-                                accountId: accountId,
-                                document: ExportDocument(
-                                  kind: 'personal-data',
-                                  text: text,
-                                  isJson: true,
-                                ),
-                                origin:
-                                    box.localToGlobal(Offset.zero) & box.size,
-                              );
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(shareOutcomeMessage(result)),
-                              ),
-                            );
-                          }
-                        } on ShareInProgressException {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(shareInProgressMessage),
-                              ),
-                            );
-                          }
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Sharing could not complete. No save is confirmed.',
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                      },
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy JSON export',
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: text));
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Export copied. Store it privately.'),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.copy),
-                  ),
-                ],
-              ),
-              body: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: SelectableText(text),
-              ),
-            ),
-          ),
-        );
+      // The page can still be mounted while it is leaving the screen.
+      if (!mounted ||
+          !auth.isCurrentSession(session) ||
+          !(ModalRoute.of(context)?.isActive ?? false)) {
+        return;
       }
+      final export = bindToSession(
+        ref,
+        PersonalExport(
+          accountId: accountId,
+          text: const JsonEncoder.withIndent('  ').convert(exact(data)),
+        ),
+      );
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PersonalExportPage(export: export),
+        ),
+      );
     } catch (error) {
-      if (mounted) {
+      if (mounted && auth.isCurrentSession(session)) {
         setState(
           () => _message =
               'Personal data could not be exported. Check your connection and retry.',
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // A later session may have started its own export.
+      if (mounted && identical(_exporting, session)) {
+        setState(() => _exporting = null);
+      }
     }
   }
 
@@ -268,6 +215,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         (value) => value.authenticatedSession,
       ),
     );
+    final busy = _busy || (_exporting != null && identical(_exporting, _built));
     return Scaffold(
       appBar: AppBar(title: const Text('Account')),
       body: SafeArea(
@@ -282,13 +230,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               key: _form,
               child: TextFormField(
                 controller: _name,
-                enabled: !_busy && !auth.isSubmitting,
+                enabled: !busy && !auth.isSubmitting,
                 decoration: const InputDecoration(labelText: 'Display name'),
                 validator: AuthValidators.displayName,
               ),
             ),
             FilledButton(
-              onPressed: _busy || auth.isSubmitting
+              onPressed: busy || auth.isSubmitting
                   ? null
                   : () async {
                       if (!(_form.currentState?.validate() ?? false)) return;
@@ -312,7 +260,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             const DeviceSettingsSection(),
             const SizedBox(height: 20),
             OutlinedButton(
-              onPressed: _busy ? null : _export,
+              onPressed: busy ? null : _export,
               child: const Text('Export personal data'),
             ),
             const Padding(
@@ -322,10 +270,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               ),
             ),
             OutlinedButton(
-              onPressed: _busy ? null : _delete,
+              onPressed: busy ? null : _delete,
               child: const Text('Delete account'),
             ),
-            if (_busy) const Center(child: CircularProgressIndicator()),
+            if (busy) const Center(child: CircularProgressIndicator()),
           ],
         ),
       ),
