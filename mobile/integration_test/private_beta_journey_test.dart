@@ -10,8 +10,21 @@ import 'package:oweloop/core/operations/client_operation_id.dart';
 // Native-device smoke test using disposable local accounts, never hosted data.
 const _url = String.fromEnvironment('OWELOOP_TEST_SUPABASE_URL');
 const _key = String.fromEnvironment('OWELOOP_TEST_ANON_KEY');
+
+/// The plain [Text] labels in the current page, so that a failed step names
+/// what the app showed. Includes labels scrolled out of view; leaves out
+/// Text.rich and typed values.
+String _screenText() => find
+    .byType(Text)
+    .evaluate()
+    .map((element) => (element.widget as Text).data)
+    .nonNulls
+    .join(' | ');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // A tap that misses its target fails here, not at a later expectation.
+  WidgetController.hitTestWarningShouldBeFatal = true;
   testWidgets(
     'real local backend: native UI and independent multi-account lifecycle',
     (tester) async {
@@ -66,7 +79,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Create group'));
       await tester.pumpAndSettle();
-      expect(find.text('Group details'), findsOneWidget);
+      expect(
+        find.text('Group details'),
+        findsOneWidget,
+        reason: 'Creating must open the group. On screen: ${_screenText()}',
+      );
       for (
         var attempt = 0;
         attempt < 300 && find.text('Add guest').evaluate().isEmpty;
@@ -105,6 +122,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(post);
       await tester.pumpAndSettle();
+      // The device keyboard opens and closes on its own schedule, which
+      // pumpAndSettle does not follow, and it can cover the button. Wait only
+      // for the keyboard: anything else over the button must fail the tap.
+      for (
+        var attempt = 0;
+        attempt < 300 && tester.view.viewInsets.bottom > 0;
+        attempt++
+      ) {
+        await tester.ensureVisible(post);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       await tester.tap(post);
       await tester.pumpAndSettle();
       for (
@@ -114,7 +142,11 @@ void main() {
       ) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(find.text('Expense details'), findsOneWidget);
+      expect(
+        find.text('Expense details'),
+        findsOneWidget,
+        reason: 'Posting must open the expense. On screen: ${_screenText()}',
+      );
       final groups = await client
           .from('groups')
           .select('id')
