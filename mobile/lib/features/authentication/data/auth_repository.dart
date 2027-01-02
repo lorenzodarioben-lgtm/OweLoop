@@ -21,5 +21,18 @@ abstract interface class AuthRepository {
 
   Future<void> updatePassword({required String password});
 
+  /// Ends the local session, then the server's. The session saved on the
+  /// device may remain, whether this returns or throws, so follow it with
+  /// [clearSavedSession].
   Future<void> signOut();
+
+  /// Removes the session saved on the device, which the next launch would
+  /// restore. Does nothing while a session is held: the saved session is then
+  /// that session's. Throws [SavedSessionNotClearedException] if the device
+  /// storage throws, reports a failed write or does not answer in time.
+  Future<void> clearSavedSession();
+}
+
+class SavedSessionNotClearedException implements Exception {
+  const SavedSessionNotClearedException();
 }

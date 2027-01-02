@@ -7,6 +7,7 @@ import '../core/operations/pending_operations_screen.dart';
 import '../features/authentication/presentation/auth_callback_screen.dart';
 import '../features/authentication/presentation/forgot_password_screen.dart';
 import '../features/authentication/presentation/profile_setup_screen.dart';
+import '../features/authentication/presentation/profile_unavailable_screen.dart';
 import '../features/authentication/presentation/sign_in_screen.dart';
 import '../features/authentication/presentation/sign_up_screen.dart';
 import '../features/authentication/presentation/verification_pending_screen.dart';
@@ -43,6 +44,7 @@ abstract final class AppRoutes {
   static const authCallback = '/auth/callback';
   static const updatePassword = '/update-password';
   static const profileSetup = '/profile-setup';
+  static const profileUnavailable = '/profile-unavailable';
   static const home = '/';
   static const invitations = '/invitations';
   static const guestClaims = '/guest-claims';
@@ -127,6 +129,10 @@ GoRouter createAppRouter(AuthenticationController controller) {
       GoRoute(
         path: AppRoutes.profileSetup,
         builder: (context, state) => const ProfileSetupScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.profileUnavailable,
+        builder: (context, state) => const ProfileUnavailableScreen(),
       ),
       GoRoute(
         path: AppRoutes.home,
@@ -267,6 +273,13 @@ String? authenticationRedirect({
     return location == AppRoutes.updatePassword
         ? null
         : AppRoutes.updatePassword;
+  }
+
+  // Before setup: a profile that failed to load is not an incomplete one.
+  if (status == AuthenticationStatus.profileUnavailable) {
+    return location == AppRoutes.profileUnavailable
+        ? null
+        : AppRoutes.profileUnavailable;
   }
 
   if (status == AuthenticationStatus.profileSetup) {

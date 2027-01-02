@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:oweloop/features/authentication/domain/auth_models.dart';
+import 'package:oweloop/features/authentication/data/auth_repository.dart';
 import 'package:oweloop/features/authentication/domain/app_profile.dart';
 import 'package:oweloop/features/authentication/state/authentication_controller.dart';
 import 'package:oweloop/features/authentication/state/authentication_state.dart';
@@ -94,6 +95,126 @@ void main() {
     controller.dispose();
     await auth.dispose();
   });
+  group('profile load failures and stream errors', () {
+    const other = AuthenticatedUser(
+      id: 'other-user',
+      email: 'other@example.test',
+    );
+    final otherProfile = AppProfile(
+      id: other.id,
+      displayName: 'Other',
+      onboardingCompletedAt: DateTime.utc(2026),
+    );
+
+    test(
+      'account B wins when account A profile failure arrives last',
+      () async {
+        final first = Completer<AppProfile?>();
+        var loads = 0;
+        final profiles = FakeProfileRepository()
+          ..loadHandler = () =>
+              ++loads == 1 ? first.future : Future.value(otherProfile);
+        final auth = FakeAuthRepository();
+        final controller = AuthenticationController(
+          authRepository: auth,
+          profileRepository: profiles,
+        );
+        await controller.initialize();
+        auth.emit(
+          const AuthSessionEvent(
+            type: AuthSessionEventType.signedIn,
+            user: testUser,
+          ),
+        );
+        await tick();
+        auth.emit(
+          const AuthSessionEvent(
+            type: AuthSessionEventType.signedIn,
+            user: other,
+          ),
+        );
+        await tick();
+        first.completeError(Exception('SocketException: Failed host lookup'));
+        await tick();
+        expect(controller.state.status, AuthenticationStatus.authenticated);
+        expect(controller.state.user?.id, other.id);
+        controller.dispose();
+        await auth.dispose();
+      },
+    );
+
+    test(
+      'a sign-out during a retry session check discards the retry',
+      () async {
+        final auth = FakeAuthRepository(restoredUser: testUser);
+        var loads = 0;
+        final profiles = FakeProfileRepository()
+          ..loadHandler = () async {
+            loads++;
+            if (loads == 1) throw Exception('SocketException: offline');
+            return completedTestProfile;
+          };
+        final controller = AuthenticationController(
+          authRepository: auth,
+          profileRepository: profiles,
+        );
+        await controller.initialize();
+        expect(
+          controller.state.status,
+          AuthenticationStatus.profileUnavailable,
+        );
+        final check = Completer<AuthenticatedUser?>();
+        auth.restoreSessionHandler = () => check.future;
+
+        final retry = controller.retryProfileLoad();
+        auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+        await tick();
+        check.complete(testUser);
+        await retry;
+        await tick();
+
+        expect(controller.state.status, AuthenticationStatus.signedOut);
+        expect(loads, 1);
+        controller.dispose();
+        await auth.dispose();
+      },
+    );
+
+    test('a stale session check for a stream error does not sign out the '
+        'account that signed in meanwhile', () async {
+      final auth = FakeAuthRepository(restoredUser: testUser);
+      final profiles = FakeProfileRepository()
+        ..loadHandler = () async => auth.restoredUser?.id == other.id
+            ? otherProfile
+            : completedTestProfile;
+      final controller = AuthenticationController(
+        authRepository: auth,
+        profileRepository: profiles,
+      );
+      await controller.initialize();
+      final check = Completer<AuthenticatedUser?>();
+      auth.restoreSessionHandler = () => check.future;
+
+      auth.emitError(Exception('refresh failed'));
+      await tick();
+      auth.emit(
+        const AuthSessionEvent(
+          type: AuthSessionEventType.signedIn,
+          user: other,
+        ),
+      );
+      await tick();
+      expect(controller.state.user?.id, other.id);
+      check.complete(null);
+      await tick();
+
+      expect(controller.state.status, AuthenticationStatus.authenticated);
+      expect(controller.state.user?.id, other.id);
+      controller.dispose();
+      await auth.dispose();
+    });
+  });
+
   test(
     'refresh and user events preserve password recovery until explicit update',
     () async {
@@ -126,6 +247,91 @@ void main() {
       await auth.dispose();
     },
   );
+
+  group('attempts to remove the saved session that overlap', () {
+    // The first attempt is a retry after a failed one; the second comes from
+    // a signedOut event. The device answers the second first.
+    for (final firstFails in [false, true]) {
+      test('the later one decides when the earlier one '
+          '${firstFails ? 'fails' : 'succeeds'} afterwards', () async {
+        const failure = SavedSessionNotClearedException();
+        final auth = FakeAuthRepository()..savedSessionError = failure;
+        final controller = AuthenticationController(
+          authRepository: auth,
+          profileRepository: FakeProfileRepository(),
+        );
+        await controller.initialize();
+        await controller.clearSavedSession();
+        expect(controller.savedSessionRemains, isTrue);
+
+        final first = auth.clearSavedSessionGate = Completer<void>();
+        final retry = controller.clearSavedSession();
+        await tick();
+        auth.savedSessionError = firstFails ? null : failure;
+        auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+        await tick();
+        auth.savedSessionError = firstFails ? failure : null;
+        first.complete();
+        await retry;
+        await tick();
+
+        expect(controller.savedSessionRemains, !firstFails);
+        expect(controller.isClearingSavedSession, isFalse);
+        controller.dispose();
+        await auth.dispose();
+      });
+    }
+
+    test('an earlier one that ends first leaves the later one shown as '
+        'running', () async {
+      final auth = FakeAuthRepository();
+      final controller = AuthenticationController(
+        authRepository: auth,
+        profileRepository: FakeProfileRepository(),
+      );
+      await controller.initialize();
+      final first = auth.clearSavedSessionGate = Completer<void>();
+      final retry = controller.clearSavedSession();
+      await tick();
+      final second = auth.clearSavedSessionGate = Completer<void>();
+      auth.emit(const AuthSessionEvent(type: AuthSessionEventType.signedOut));
+      await tick();
+
+      first.complete();
+      await retry;
+      await tick();
+      expect(controller.isClearingSavedSession, isTrue);
+
+      second.complete();
+      await tick();
+      expect(controller.isClearingSavedSession, isFalse);
+      controller.dispose();
+      await auth.dispose();
+    });
+
+    test('a deleted account gets its own attempt while a retry is '
+        'running', () async {
+      final auth = FakeAuthRepository();
+      final controller = AuthenticationController(
+        authRepository: auth,
+        profileRepository: FakeProfileRepository(),
+      );
+      await controller.initialize();
+      final first = auth.clearSavedSessionGate = Completer<void>();
+      final retry = controller.clearSavedSession();
+      await tick();
+      expect(auth.savedSessionClears, 1);
+
+      controller.accountDeleted();
+      await tick();
+
+      expect(auth.savedSessionClears, 2);
+      first.complete();
+      await retry;
+      controller.dispose();
+      await auth.dispose();
+    });
+  });
 
   group('late signed-out event', () {
     // GoTrue's local sign-out clears its session, awaits storage, then emits
